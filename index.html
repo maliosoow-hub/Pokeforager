@@ -8124,5 +8124,330 @@ requestAnimationFrame(gameLoop);
 })();
 </script>
 
+
+<script id="pokeforager-adaptive-controls">
+(() => {
+  'use strict';
+  const PREF_KEY = 'pokeforager_controls_v1';
+  const $ = (id) => document.getElementById(id);
+  const stateCtl = { mode: 'auto', device: 'touch', focusIndex: 0, lastPad: -1, padButtons: [], lastDirection: 0, lastNavAt: 0 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    if (['auto','tv','pc','touch'].includes(saved.mode)) stateCtl.mode = saved.mode;
+  } catch (_) {}
+
+  const style = document.createElement('style');
+  style.textContent = `
+    body.pf-tv-ui, body.pf-gamepad-ui { --pf-control-scale:1.28; }
+    body.pf-tv-ui button, body.pf-gamepad-ui button,
+    body.pf-tv-ui .f-btn, body.pf-gamepad-ui .f-btn,
+    body.pf-tv-ui .menu-icon-item, body.pf-gamepad-ui .menu-icon-item {
+      min-height:48px; font-size:calc(1em * var(--pf-control-scale));
+      padding:10px 14px;
+    }
+    body.pf-tv-ui .menu-icon-item, body.pf-gamepad-ui .menu-icon-item { min-height:58px; }
+    body.pf-tv-ui .menu-icon-item .m-lbl, body.pf-gamepad-ui .menu-icon-item .m-lbl {font-size:14px}
+    body.pf-tv-ui .modal, body.pf-gamepad-ui .modal {max-width: min(1000px,96vw); max-height:94vh}
+    body.pf-tv-ui .modal-body, body.pf-gamepad-ui .modal-body {font-size:16px}
+    body.pf-tv-ui :focus-visible, body.pf-gamepad-ui :focus-visible,
+    body.pf-tv-ui .pf-nav-selected, body.pf-gamepad-ui .pf-nav-selected {
+      outline:4px solid #f59e0b !important; outline-offset:3px !important;
+      box-shadow:0 0 0 5px rgba(255,203,5,.35), 0 4px 0 #14181f !important;
+      position:relative; z-index:3;
+    }
+    body.pf-tv-ui .move-btn, body.pf-gamepad-ui .move-btn {min-height:64px;padding:12px;font-size:15px}
+    body.pf-tv-ui .rf-dialog-box, body.pf-gamepad-ui .rf-dialog-box {font-size:18px;min-height:58px}
+    #pf-control-help {font-size:14px;line-height:1.5}
+    #pf-control-help table {width:100%;border-collapse:collapse}
+    #pf-control-help td,#pf-control-help th {padding:7px;border-bottom:1px solid #d6c5a7;text-align:left}
+  `;
+  document.head.appendChild(style);
+
+  function currentMode() { return stateCtl.mode === 'auto' ? stateCtl.device : stateCtl.mode; }
+  function applyMode() {
+    document.body.classList.toggle('pf-tv-ui', currentMode() === 'tv');
+    document.body.classList.toggle('pf-gamepad-ui', currentMode() === 'gamepad');
+    document.body.classList.toggle('pf-touch-ui', currentMode() === 'touch');
+    document.body.classList.toggle('pf-pc-ui', currentMode() === 'pc');
+    const label = $('pf-control-current');
+    if (label) label.textContent = ({tv:'TV / control remoto',gamepad:'Joystick / gamepad',pc:'PC / teclado y mouse',touch:'Pantalla táctil'})[currentMode()] || currentMode();
+    refreshFocus();
+  }
+  function detect(device) {
+    if (stateCtl.mode !== 'auto') return;
+    stateCtl.device = device;
+    applyMode();
+  }
+  function persist() {
+    try { localStorage.setItem(PREF_KEY, JSON.stringify({mode:stateCtl.mode})); } catch (_) {}
+  }
+  function isTextEntry(el) {
+    return !!(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)));
+  }
+  function visible(el) {
+    if (!el || !el.isConnected || el.disabled) return false;
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+  }
+  function focusables() {
+    return [...document.querySelectorAll('button:not(:disabled), [role="button"], input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],.menu-icon-item,.move-btn')]
+      .filter(el => visible(el));
+  }
+  function clearSelected() {
+    document.querySelectorAll('.pf-nav-selected').forEach(el => el.classList.remove('pf-nav-selected'));
+  }
+  function refreshFocus() {
+    const list = focusables();
+    const active = document.activeElement;
+    if (list.includes(active)) stateCtl.focusIndex = list.indexOf(active);
+  }
+  function focusAt(index) {
+    const list = focusables();
+    if (!list.length) return;
+    clearSelected();
+    stateCtl.focusIndex = (index + list.length) % list.length;
+    const el = list[stateCtl.focusIndex];
+    el.classList.add('pf-nav-selected');
+    try { el.focus({preventScroll:true}); } catch (_) { el.focus(); }
+    el.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  function moveFocus(dx,dy) {
+    const list = focusables();
+    if (!list.length) return false;
+    const current = document.activeElement;
+    const from = list.includes(current) ? current.getBoundingClientRect() : list[Math.min(stateCtl.focusIndex,list.length-1)].getBoundingClientRect();
+    const cx = from.left + from.width/2, cy = from.top + from.height/2;
+    let best = null, score = Infinity;
+    for (const el of list) {
+      if (el === current) continue;
+      const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+      const vx=x-cx, vy=y-cy, primary=dx ? vx*dx : vy*dy;
+      if (primary <= 3) continue;
+      const secondary=dx ? Math.abs(vy) : Math.abs(vx);
+      const value=primary + secondary*2.2;
+      if (value<score) {score=value;best=el;}
+    }
+    if (best) { focusAt(list.indexOf(best)); return true; }
+    return false;
+  }
+  function modalOpen() { return visible($('generic-modal')); }
+  function battleOpen() { return visible($('rf-battle-screen')); }
+  function menuOpen() { return $('icon-drawer')?.classList.contains('open'); }
+  function clickButton(el) { if (el && visible(el)) { el.click(); return true; } return false; }
+
+  const shortcuts = {
+    '1': () => openModal('team'),
+    '2': () => openModal('pokedex'),
+    '3': () => openModal('build'),
+    '4': () => openModal('craft'),
+    '5': () => openModal('islands'),
+    '6': () => openNurseryModal(),
+    '7': () => openModal('trainers'),
+    '8': () => openGameplaySettings()
+  };
+  function backAction() {
+    if (battleOpen()) {
+      const back = $('btn-cmd-fight');
+      if (back && activeCombatSafeSubmenu() !== 'moves') { clickButton(back); return; }
+      return;
+    }
+    if (modalOpen()) { if (typeof closeModal === 'function') closeModal(); return; }
+    if (menuOpen()) { $('icon-drawer').classList.remove('open'); return; }
+    if ($('resources-drawer')?.classList.contains('open')) { $('resources-drawer').classList.remove('open'); return; }
+  }
+  function activeCombatSafeSubmenu() {
+    if (!stateCtl.combatMenu) stateCtl.combatMenu = 'moves';
+    const moves = $('moves-container');
+    if (!moves) return 'moves';
+    // Combat action buttons remain the authoritative menu; detect active tab from focus or last choice.
+    return stateCtl.combatMenu || 'moves';
+  }
+  function handleNumber(n) {
+    if (battleOpen()) {
+      if (n >= 1 && n <= 4 && activeCombatSafeSubmenu() === 'moves') {
+        const moves = [...document.querySelectorAll('#moves-container .move-btn')];
+        if (moves[n-1]) clickButton(moves[n-1]);
+      }
+      return;
+    }
+    if (isTextEntry(document.activeElement)) return;
+    if (n === 0) { backAction(); return; }
+    shortcuts[String(n)]?.();
+  }
+
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    const key = e.key;
+    const editing = isTextEntry(e.target) || isTextEntry(document.activeElement);
+    if (/^[0-9]$/.test(key) && !editing) {
+      // Number keys are the most reliable TV-remote signal exposed by many TV browsers.
+      detect('tv');
+      handleNumber(Number(key));
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(key) && !editing) {
+      if (currentMode() === 'tv' || currentMode() === 'gamepad' || modalOpen() || menuOpen() || battleOpen()) {
+        detect(currentMode() === 'gamepad' ? 'gamepad' : 'tv');
+        const dx = key==='ArrowLeft'?-1:key==='ArrowRight'?1:0;
+        const dy = key==='ArrowUp'?-1:key==='ArrowDown'?1:0;
+        if (modalOpen() || menuOpen() || battleOpen()) moveFocus(dx,dy);
+        else {
+          const map={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d'};
+          window.dispatchEvent(new KeyboardEvent('keydown',{key:map[key]}));
+        }
+        e.preventDefault(); e.stopImmediatePropagation(); return;
+      }
+      // Keep arrow movement available for standard keyboard play without scrolling the page.
+      if (currentMode() === 'pc') {
+        const map={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d'};
+        window.dispatchEvent(new KeyboardEvent('keydown',{key:map[key]}));
+        e.preventDefault();
+      }
+    }
+    if (key === 'Enter' || key === ' ') {
+      if ((currentMode()==='tv'||currentMode()==='gamepad') && !editing) {
+        const target = document.activeElement;
+        if (target && focusables().includes(target)) target.click();
+        else if (!modalOpen() && !menuOpen() && !battleOpen()) clickButton($('btn-main-menu-toggle'));
+        else focusAt(stateCtl.focusIndex);
+        e.preventDefault(); e.stopImmediatePropagation();
+      }
+    }
+    if (key === 'Escape' || key === 'Backspace' || key === 'BrowserBack') {
+      if (!editing) { backAction(); e.preventDefault(); }
+    }
+  }, true);
+
+  window.addEventListener('keyup', e => {
+    const map={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d'};
+    if (map[e.key]) window.dispatchEvent(new KeyboardEvent('keyup',{key:map[e.key]}));
+  }, true);
+  window.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') detect('touch');
+    else if (e.pointerType === 'mouse') detect('pc');
+  }, true);
+  window.addEventListener('touchstart', () => detect('touch'), {passive:true});
+  window.addEventListener('gamepadconnected', e => { stateCtl.lastPad=e.gamepad.index; detect('gamepad'); });
+  window.addEventListener('gamepaddisconnected', e => { if(stateCtl.lastPad===e.gamepad.index) stateCtl.lastPad=-1; });
+
+  // Gamepad: edge-trigger buttons to guarantee one action per press.
+  function pollGamepads() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let pad = stateCtl.lastPad >= 0 ? pads[stateCtl.lastPad] : null;
+    if (!pad) pad = [...pads].find(Boolean);
+    if (pad) {
+      stateCtl.lastPad=pad.index;
+      const now=performance.now();
+      const axisX=pad.axes?.[0]||0, axisY=pad.axes?.[1]||0;
+      const dir = Math.abs(axisX)>.55 ? (axisX<0?'left':'right') : Math.abs(axisY)>.55 ? (axisY<0?'up':'down') : '';
+      if (dir && now-stateCtl.lastNavAt>190) {
+        detect('gamepad'); stateCtl.lastNavAt=now;
+        const d={left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}[dir];
+        if(modalOpen()||menuOpen()||battleOpen()) moveFocus(d[0],d[1]);
+        else { const k={left:'a',right:'d',up:'w',down:'s'}[dir]; window.dispatchEvent(new KeyboardEvent('keydown',{key:k})); setTimeout(()=>window.dispatchEvent(new KeyboardEvent('keyup',{key:k})),120); }
+      }
+      const pressed = pad.buttons.map(b=>!!b.pressed);
+      const was=stateCtl.padButtons;
+      const edge=(i)=>pressed[i] && !was[i];
+      if(edge(0)) {
+        detect('gamepad');
+        const f=focusables();
+        if(f.includes(document.activeElement)) document.activeElement.click();
+        else if(!modalOpen() && !menuOpen() && !battleOpen()) clickButton($('btn-main-menu-toggle'));
+        else focusAt(stateCtl.focusIndex);
+      }
+      if(edge(1)) { detect('gamepad'); backAction(); }
+      if(edge(12)||edge(13)||edge(14)||edge(15)) {
+        detect('gamepad');
+        const d=edge(12)?[0,-1]:edge(13)?[0,1]:edge(14)?[-1,0]:[1,0];
+        if(modalOpen()||menuOpen()||battleOpen()) moveFocus(d[0],d[1]);
+        else { const k=d[0]<0?'a':d[0]>0?'d':d[1]<0?'w':'s'; window.dispatchEvent(new KeyboardEvent('keydown',{key:k})); setTimeout(()=>window.dispatchEvent(new KeyboardEvent('keyup',{key:k})),120); }
+      }
+      stateCtl.padButtons=pressed;
+    }
+    requestAnimationFrame(pollGamepads);
+  }
+  if (navigator.getGamepads) requestAnimationFrame(pollGamepads);
+
+  function appendControlsSettings() {
+    const body=$('modal-content');
+    if(!body || $('pf-controls-settings')) return;
+    const section=document.createElement('section');
+    section.id='pf-controls-settings';
+    section.style.cssText='background:#fff8e7;border:2px solid #14181f;border-radius:12px;padding:12px;margin:10px 0;display:grid;gap:9px';
+    section.innerHTML=`
+      <b style="font-size:15px">🎮 Controles e interfaz</b>
+      <label style="font-weight:800">Modo de control
+        <select id="pf-control-mode" style="display:block;width:100%;padding:10px;margin-top:5px;border:2px solid #14181f;border-radius:8px;font-size:15px">
+          <option value="auto">Automático (predeterminado)</option>
+          <option value="tv">TV / Joystick</option>
+          <option value="pc">PC / Teclado y mouse</option>
+          <option value="touch">Táctil</option>
+        </select>
+      </label>
+      <div style="font-size:12px;font-weight:800">Entrada detectada: <span id="pf-control-current"></span></div>
+      <button class="f-btn f-btn-blue" id="pf-controls-help-btn" type="button">❔ Ayuda de controles</button>
+    `;
+    body.prepend(section);
+    const select=$('pf-control-mode');
+    select.value=stateCtl.mode;
+    select.addEventListener('change',()=>{
+      stateCtl.mode=select.value; persist();
+      if(stateCtl.mode!=='auto') stateCtl.device=stateCtl.mode==='tv'?'tv':stateCtl.mode==='pc'?'pc':'touch';
+      applyMode();
+    });
+    $('pf-controls-help-btn').addEventListener('click',showHelp);
+    applyMode();
+  }
+  function showHelp() {
+    const body=$('modal-content'), title=$('modal-title');
+    if(!body) return;
+    title.textContent='❔ Ayuda de controles';
+    body.innerHTML=`
+      <div id="pf-control-help">
+        <b>TV / control remoto</b>
+        <table><tr><td>Flechas</td><td>Navegar y moverse</td></tr><tr><td>OK / Enter</td><td>Seleccionar</td></tr><tr><td>Atrás / Escape / 0</td><td>Volver o cerrar</td></tr><tr><td>1</td><td>Equipo</td></tr><tr><td>2</td><td>Pokédex</td></tr><tr><td>3</td><td>Construcción</td></tr><tr><td>4</td><td>Crafteo</td></tr><tr><td>5</td><td>Islas</td></tr><tr><td>6</td><td>Huevos</td></tr><tr><td>7</td><td>Personajes</td></tr><tr><td>8</td><td>Ajustes</td></tr></table>
+        <p><b>Combate:</b> 1–4 eligen los cuatro primeros botones disponibles (normalmente movimientos); flechas navegan, OK confirma y Atrás vuelve al menú de lucha cuando corresponde.</p>
+        <p><b>Joystick:</b> cruceta o stick para navegar, botón A/primario para seleccionar y B/secundario para volver.</p>
+        <p><b>PC:</b> teclado y mouse; WASD o flechas para moverse. Los números abren accesos rápidos cuando no estás escribiendo.</p>
+        <p><b>Táctil:</b> toca los botones y usa la cruceta en pantalla.</p>
+        <p style="font-size:11px;color:#475569">Algunos televisores no exponen todos los botones del control remoto al navegador. En ese caso, usa Enter/Escape, la cruceta disponible o configura TV / Joystick manualmente.</p>
+        <button class="f-btn f-btn-blue" id="pf-help-back" type="button">⬅ Volver a Controles e interfaz</button>
+      </div>`;
+    $('pf-help-back').onclick=()=>{ title.textContent='⚙️ Configuración del mundo'; body.innerHTML=''; appendControlsSettings(); };
+  }
+
+  // Integrate into the game's existing settings entry point rather than creating a competing menu.
+  const oldSetCombatSubmenu = window.setCombatSubmenu;
+  if (typeof oldSetCombatSubmenu === 'function') {
+    window.setCombatSubmenu = function(mode) {
+      stateCtl.combatMenu = mode;
+      return oldSetCombatSubmenu.apply(this, arguments);
+    };
+  }
+  const oldOpenGameplaySettings = window.openGameplaySettings;
+  if (typeof oldOpenGameplaySettings === 'function') {
+    window.openGameplaySettings = function() {
+      oldOpenGameplaySettings();
+      appendControlsSettings();
+    };
+  }
+  // Also expose help and keep the settings block available after the menu's existing rerender.
+  window.openPokeforagerControlsHelp = showHelp;
+  document.addEventListener('click', e => {
+    const t=e.target;
+    if(t && t.id==='btn-main-menu-toggle') setTimeout(refreshFocus,0);
+    if(t && t.closest && t.closest('#icon-drawer')) setTimeout(refreshFocus,0);
+    if(t && t.closest && t.closest('#moves-container')) setTimeout(refreshFocus,0);
+  }, true);
+  const observer = new MutationObserver(() => {
+    if(modalOpen() || menuOpen() || battleOpen()) refreshFocus();
+    else clearSelected();
+  });
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+  applyMode();
+})();
+</script>
+
 </body>
 </html>
