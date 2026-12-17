@@ -2250,11 +2250,36 @@ function applyWorldDimensions() {
 function hasPokemonAtLevel(minLvl, requiredCount=1) {
   return (state.team||[]).filter(p => Number(p.level) >= Number(minLvl)).length >= requiredCount;
 }
-function isOnInitialIsland() { return Math.abs(state.player.x) < ISLAND_SIZE/2 && Math.abs(state.player.y) < ISLAND_SIZE/2; }
+// Cada isla habilita diez niveles: isla 1 = Nv.10 ... isla 10 = Nv.100.
+function getIslandLevelCap(island) {
+  const index = Math.max(0, (state.islands||[]).indexOf(island));
+  return Math.min(100, (index + 1) * 10);
+}
+function getUnlockedIslandLevelCap() {
+  const islands = state.islands || [];
+  let highest = 0;
+  islands.forEach((island, index) => { if (island.unlocked) highest = Math.max(highest, index + 1); });
+  return Math.min(100, Math.max(10, highest * 10));
+}
+function getIslandForCombat(wild) {
+  if (wild && Number.isFinite(Number(wild.gx)) && Number.isFinite(Number(wild.gy))) {
+    const byGrid = (state.islands||[]).find(i => i.gx === Number(wild.gx) && i.gy === Number(wild.gy));
+    if (byGrid) return byGrid;
+  }
+  if (wild && Number.isFinite(Number(wild.x)) && Number.isFinite(Number(wild.y)) && typeof isPositionOnUnlockedIsland === 'function') {
+    const byPosition = isPositionOnUnlockedIsland(wild.x, wild.y);
+    if (byPosition) return byPosition;
+  }
+  if (typeof isPositionOnUnlockedIsland === 'function') {
+    return isPositionOnUnlockedIsland(state.player.x, state.player.y) || (state.islands||[]).find(i => i.unlocked) || null;
+  }
+  return (state.islands||[]).find(i => i.unlocked) || null;
+}
 function canLevelUpPokemon(pet) {
-  const cap = Number(GAMEPLAY_CONFIG.progression.initialIslandLevelCap) || 11;
-  if (pet.level >= cap && (isOnInitialIsland() || !state.initialTrainingChallengeComplete)) {
-    toast(`🔒 Tope inicial Nivel ${cap}. Entrena, completa el reto y desbloquea otra isla.`); return false;
+  const cap = getUnlockedIslandLevelCap();
+  if (Number(pet.level) >= cap) {
+    toast(`🔒 Tu progreso permite llegar hasta Nivel ${cap}. Desbloquea la siguiente isla para seguir subiendo.`);
+    return false;
   }
   return true;
 }
