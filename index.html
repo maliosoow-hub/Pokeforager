@@ -2262,18 +2262,34 @@ function getUnlockedIslandLevelCap() {
   return Math.min(100, Math.max(10, highest * 10));
 }
 function getIslandForCombat(wild) {
+  // En combate normal manda la isla donde está parado el jugador.
+  // En gimnasios se toma la isla del propio gimnasio.
+  if (wild && wild.isGymLeader) {
+    const gymIsland = (state.islands || []).find(i => i.gx === Number(wild.gx) && i.gy === Number(wild.gy));
+    if (gymIsland) return gymIsland;
+  }
+  if (typeof isPositionOnUnlockedIsland === 'function') {
+    const playerIsland = isPositionOnUnlockedIsland(state.player.x, state.player.y);
+    if (playerIsland) return playerIsland;
+  }
   if (wild && Number.isFinite(Number(wild.gx)) && Number.isFinite(Number(wild.gy))) {
-    const byGrid = (state.islands||[]).find(i => i.gx === Number(wild.gx) && i.gy === Number(wild.gy));
+    const byGrid = (state.islands || []).find(i => i.gx === Number(wild.gx) && i.gy === Number(wild.gy));
     if (byGrid) return byGrid;
   }
   if (wild && Number.isFinite(Number(wild.x)) && Number.isFinite(Number(wild.y)) && typeof isPositionOnUnlockedIsland === 'function') {
     const byPosition = isPositionOnUnlockedIsland(wild.x, wild.y);
     if (byPosition) return byPosition;
   }
-  if (typeof isPositionOnUnlockedIsland === 'function') {
-    return isPositionOnUnlockedIsland(state.player.x, state.player.y) || (state.islands||[]).find(i => i.unlocked) || null;
-  }
-  return (state.islands||[]).find(i => i.unlocked) || null;
+  return (state.islands || []).find(i => i.unlocked) || null;
+}
+
+function getCurrentIslandLevelCap(wild) {
+  const island = getIslandForCombat(wild);
+  return island ? getIslandLevelCap(island) : getUnlockedIslandLevelCap();
+}
+
+function isPokemonAllowedOnIsland(pokemon, wild) {
+  return !!pokemon && (Number(pokemon.level) || 1) <= getCurrentIslandLevelCap(wild);
 }
 function canLevelUpPokemon(pet) {
   const cap = getUnlockedIslandLevelCap();
@@ -3861,12 +3877,14 @@ function showCombatTeamPicker(wild) {
   const isWildBattle = !isGym && !wild.isTrainerBattle;
   const isl = isGym ? state.islands.find(i=>i.gx===wild.gx && i.gy===wild.gy) : null;
   const req = isGym ? getGymRequirement(isl || {tier:1}) : null;
-  const candidates = (state.team||[]);
-  // Los salvajes pueden enfrentarse con un solo Pokémon. Si hay más,
-  // se mantiene la posibilidad de elegir hasta dos compañeros.
+  const islandCap = getCurrentIslandLevelCap(wild);
+  const allCandidates = (state.team || []);
+  const candidates = allCandidates.filter(p => isPokemonAllowedOnIsland(p, wild));
+  // Los Pokémon que superan el límite de la isla siguen en la colección,
+  // pero no pueden seleccionarse para combatir hasta llegar a una isla superior.
   const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : 2);
   if (candidates.length < count || count < 1) {
-    toast(isGym ? 'Necesitás 6 Pokémon en tu equipo para retar al gimnasio.' : (isWildBattle ? 'Necesitás al menos un Pokémon para combatir.' : 'Necesitás al menos 2 Pokémon para este desafío.'));
+    toast(isGym ? `Necesitás 6 Pokémon permitidos (máximo Nv.${islandCap}) para retar al gimnasio.` : (candidates.length === 0 ? `No tenés Pokémon habilitados para esta isla. Límite: Nv.${islandCap}.` : (isWildBattle ? 'Necesitás al menos un Pokémon para combatir.' : 'Necesitás al menos 2 Pokémon habilitados para este desafío.')));
     return;
   }
   const overlay=document.createElement('div'); overlay.id='combat-team-picker';
@@ -3876,7 +3894,8 @@ function showCombatTeamPicker(wild) {
   const heading=document.createElement('div'); heading.style.cssText='font-size:19px;font-weight:1000;text-align:center;margin-bottom:6px';
   heading.textContent=isGym?'🏟️ Elegí tu equipo para el gimnasio':(isWildBattle?'⚔️ Elegí tu Pokémon para combatir':'⚔️ Elegí 2 Pokémon para combatir'); panel.appendChild(heading);
   const info=document.createElement('div'); info.style.cssText='font-size:13px;font-weight:800;text-align:center;margin-bottom:10px';
-  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, con al menos ${req.count} de tipo ${req.type}. Esos seis serán los únicos que podrán luchar.`:(isWildBattle?(count===1?'Tenés un solo Pokémon disponible. ¡Puede enfrentarse al salvaje sin problema!':`Elegí ${count} Pokémon para este encuentro. También podés combatir con uno solo si así lo preferís.`):'Elegí dos Pokémon. Solo ellos podrán luchar en este combate.'); panel.appendChild(info);
+  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, sin superar Nv.${islandCap}, con al menos ${req.count} de tipo ${req.type}. Esos seis serán los únicos que podrán luchar.`:`En esta isla podés usar Pokémon hasta Nv.${islandCap}. Los de nivel superior quedan guardados hasta llegar a otra isla.`;
+  panel.appendChild(info);
   const counter=document.createElement('div'); counter.style.cssText='text-align:center;font-weight:900;margin:8px'; panel.appendChild(counter);
   const grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px';
   const cards=[];
@@ -3900,13 +3919,39 @@ function showCombatTeamPicker(wild) {
   const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;margin-top:12px';
   const cancel=document.createElement('button');cancel.textContent='Cancelar';cancel.style.cssText='flex:1;padding:12px;border:2px solid #171717;border-radius:10px;font-weight:900;background:#fee2e2';cancel.onclick=()=>overlay.remove();
   const confirm=document.createElement('button');confirm.textContent='¡A combatir!';confirm.disabled=true;confirm.style.cssText='flex:1;padding:12px;border:2px solid #171717;border-radius:10px;font-weight:900;background:#fde047';
-    confirm.onclick=()=>{const chosen=candidates.filter(p=>selected.has(p.uid));if(chosen.length!==count)return;state.activePetUid=chosen[0].uid;combatSelectionState={allowedUids:chosen.map(p=>p.uid)};overlay.remove();combatSelectionBypass=true;startCombat(wild);combatSelectionBypass=false;if(activeCombat){activeCombat.allowedUids=chosen.map(p=>p.uid);activeCombat.participants=[chosen[0].uid];}updateHUD();};
+  confirm.onclick=()=>{
+    const chosen=candidates.filter(p=>selected.has(p.uid));
+    if(chosen.length!==count || chosen.some(p=>!isPokemonAllowedOnIsland(p,wild))) return;
+    state.activePetUid=chosen[0].uid;
+    combatSelectionState={allowedUids:chosen.map(p=>p.uid)};
+    overlay.remove();combatSelectionBypass=true;startCombat(wild);combatSelectionBypass=false;
+    if(activeCombat){activeCombat.allowedUids=chosen.map(p=>p.uid);activeCombat.participants=[chosen[0].uid];}
+    updateHUD();
+  };
   actions.append(cancel,confirm);panel.appendChild(actions);overlay.appendChild(panel);document.body.appendChild(overlay);refresh();
 }
 
 function startCombat(wild) {
   if (!combatSelectionBypass) { showCombatTeamPicker(wild); return; }
+  const islandCap = getCurrentIslandLevelCap(wild);
+  const selectedUids = combatSelectionState?.allowedUids || [];
+  const selectedPokemon = selectedUids.map(uid => (state.team || []).find(p => p.uid === uid)).filter(Boolean);
+  if (selectedPokemon.some(p => !isPokemonAllowedOnIsland(p, wild))) {
+    combatSelectionState = null;
+    toast(`🔒 En esta isla solo podés combatir con Pokémon hasta Nv.${islandCap}.`);
+    return;
+  }
   let pet = getActivePet();
+  if (pet && !isPokemonAllowedOnIsland(pet, wild)) {
+    pet = selectedPokemon.find(p => p.hp > 0) || (state.team || []).find(p => p.hp > 0 && isPokemonAllowedOnIsland(p, wild));
+    if (!pet) {
+      combatSelectionState = null;
+      toast(`🔒 No tenés Pokémon habilitados y sanos para esta isla. Límite: Nv.${islandCap}.`);
+      return;
+    }
+    state.activePetUid = pet.uid;
+    updateHUD();
+  }
   if (!pet || pet.hp <= 0) {
     const healthy = state.team.find(p => p.hp > 0);
     if (!healthy) {
@@ -4323,6 +4368,12 @@ function switchPokemonInCombat(newUid) {
   }
   const nextPet = state.team.find(p => p.uid === newUid);
   if (!nextPet || nextPet.hp <= 0) return;
+  const islandCap = getCurrentIslandLevelCap(activeCombat.wild);
+  if (!isPokemonAllowedOnIsland(nextPet, activeCombat.wild) ||
+      (Array.isArray(activeCombat.allowedUids) && !activeCombat.allowedUids.includes(newUid))) {
+    toast(`🔒 Ese Pokémon no puede combatir aquí. Límite: Nv.${islandCap}.`);
+    return;
+  }
 
   const wasFainted = getActivePet().hp <= 0;
   activeCombat.switchesUsed += 1;
@@ -5436,10 +5487,10 @@ function openOakCombatTeamModal() {
   }
   state.team = uniqueTeam;
 
-  const combatIds = new Set(uniqueTeam.slice(0, 6).map(p => p.uid));
+  const islandCap = getCurrentIslandLevelCap(null);
   const info = document.createElement('p');
   info.style.cssText = 'margin:0;font-size:12px;font-weight:700;color:#334155;';
-  info.textContent = `Tienes ${uniqueTeam.length} Pokémon únicos capturados. Puedes llevar hasta 6 Pokémon activos para combatir (el primero es tu mascota principal).`;
+  info.textContent = `Tienes ${uniqueTeam.length} Pokémon únicos capturados. Puedes llevar hasta 6 Pokémon activos para combatir (el primero es tu mascota principal). En esta isla solo pueden combatir los de Nv.${islandCap} o menos.`;
   body.appendChild(info);
 
   const grid = document.createElement('div');
@@ -5460,8 +5511,17 @@ function openOakCombatTeamModal() {
     btn.className = isActive ? 'f-btn f-btn-gold' : 'f-btn f-btn-blue';
     btn.style.fontSize = '11px';
     btn.textContent = isActive ? '⭐ Líder de Combate' : 'Elegir para Combate';
-    btn.disabled = isActive;
+    const levelBlocked = !isPokemonAllowedOnIsland(p, null);
+    btn.disabled = isActive || levelBlocked;
+    if (levelBlocked) {
+      btn.textContent = `🔒 Requiere isla Nv.${Math.ceil((Number(p.level)||1)/10)}`;
+      btn.title = `Este Pokémon supera el límite actual de Nv.${islandCap}.`;
+    }
     btn.onclick = () => {
+      if (!isPokemonAllowedOnIsland(p, null)) {
+        toast(`🔒 En esta isla solo podés elegir Pokémon hasta Nv.${islandCap}.`);
+        return;
+      }
       state.team = [p, ...state.team.filter(x => x.uid !== p.uid)];
       state.activePetUid = p.uid;
       state.helpers = state.helpers.filter(u => u !== p.uid);
