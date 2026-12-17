@@ -1864,7 +1864,7 @@ const BATTLE_MELODY = [
 function startMusicLoop() {
   if (musicTimer) clearInterval(musicTimer);
   musicTimer = setInterval(() => {
-    if (!musicEnabled || !state.started || !audioCtx) return;
+    if (!musicEnabled || !state.started || !audioCtx || window.pfExternalMusicPlaying) return;
     if (activeCombat) {
       const note = BATTLE_MELODY[musicStep % BATTLE_MELODY.length];
       if (note > 0) playTone(note, 0.16, 'sawtooth', 0.03);
@@ -2742,7 +2742,21 @@ const POKEAPI_COMPATIBLE_MOVES = {};
 const POKEAPI_COMPATIBLE_MOVES_LOADING = {};
 
 function getAllPokemonMovePool(id) {
-  return POKEAPI_COMPATIBLE_MOVES[id] || [{ key: 'tackle', unlockLvl: 1, ...MOVES_ES['tackle'] }];
+  return POKEAPI_COMPATIBLE_MOVES[id] || POKEAPI_LEVEL_MOVES_CACHE?.[id] || [{ key: 'tackle', unlockLvl: 1, ...MOVES_ES['tackle'] }];
+}
+
+// Une la Pokédex (lista amplia de aprendizaje) con PokéAPI, sin descartar
+// movimientos por la versión del juego ni limitar la biblioteca a cuatro.
+function mergePokemonMoveSources(id, dexMoves = [], apiMoves = []) {
+  const byKey = new Map();
+  [...(dexMoves || []), ...(apiMoves || [])].forEach(m => {
+    if (!m || !m.key) return;
+    const prev = byKey.get(m.key);
+    byKey.set(m.key, { ...(prev || {}), ...m, unlockLvl: Math.min(Number(prev?.unlockLvl ?? 999), Number(m.unlockLvl ?? 999)) });
+  });
+  const merged = [...byKey.values()].sort((a,b) => (Number(a.unlockLvl)||1)-(Number(b.unlockLvl)||1));
+  if (merged.length) POKEAPI_COMPATIBLE_MOVES[id] = merged;
+  return merged;
 }
 
 // Usa exclusivamente movimientos que la especie tenga registrados en PokéAPI.
@@ -3920,18 +3934,29 @@ function startCombat(wild) {
     updateCombatUI();
   }
   // La biblioteca local se consulta primero; solo se recurre a Internet si falta.
-  Promise.all([loadPokemonCompatibleMoves(pet.id, pet.level), loadPokemonCompatibleMoves(wild.id, wild.level)]).then(() => {
+  Promise.all([
+    loadLevelUpMovesForPokemon(pet.id),
+    loadPokemonCompatibleMoves(pet.id, pet.level),
+    loadPokemonCompatibleMoves(wild.id, wild.level)
+  ]).then(([dexMoves, apiMoves]) => {
     if (!activeCombat || activeCombat.wild !== wild) return;
-    const compatible = getAllPokemonMovePool(pet.id);
+    mergePokemonMoveSources(pet.id, dexMoves, apiMoves);
+    const compatible = getAllPokemonMovePool(pet.id).filter(m => (Number(m.unlockLvl)||1) <= (Number(pet.level)||1));
     // Sincroniza el equipo elegido en la Pokédex con el repertorio real de combate.
-    if (!Array.isArray(pet.equippedMoveKeys) || !pet.equippedMoveKeys.length) {
-      pet.equippedMoveKeys = compatible
-        .filter(m => (Number(m.unlockLvl) || 1) <= (Number(pet.level) || 1))
-        .slice(-4).map(m => m.key);
+    // Si hay entre 1 y 3 movimientos (por ejemplo el Tackle inicial),
+    // completar los espacios restantes con los de mayor nivel desbloqueado.
+    const available = compatible.slice().sort((a,b)=>(Number(b.unlockLvl)||1)-(Number(a.unlockLvl)||1));
+    const selected = Array.isArray(pet.equippedMoveKeys)
+      ? pet.equippedMoveKeys.filter(k=>available.some(m=>m.key===k)) : [];
+    for (const move of available) {
+      if (selected.length >= 4) break;
+      if (!selected.includes(move.key)) selected.push(move.key);
     }
+    pet.equippedMoveKeys = selected.slice(0,4);
     applySelectedPokedexMovesAndAbility(pet);
     ensureMovePP(pet);
     updateCombatUI();
+    if (typeof saveGame === 'function') saveGame();
     // Sin notificación: la carga de datos es silenciosa y no interrumpe el combate.
   }).catch(() => {});
 }
@@ -8448,6 +8473,372 @@ requestAnimationFrame(gameLoop);
   applyMode();
 })();
 </script>
+
+
+<script>
+/* ========================================================================
+   POKÉFORAGER AUDIO HUB + REVISIÓN RÁPIDA DE 4 MOVIMIENTOS
+   Los archivos se cargan desde /audio. Si faltan, el juego sigue funcionando
+   con los tonos originales y no genera errores.
+   ======================================================================== */
+(() => {
+  'use strict';
+  const AUDIO_ROOT = 'audio/';
+  const audioState = { music:null, sfx:null, context:'islands', lastPokemonCry:0, muted:false, lastTrack:'' };
+  const $ = id => document.getElementById(id);
+  const musicFiles = {
+    islands: ['music/islands/island-01.mp3','music/islands/island-02.mp3','music/islands/island-03.mp3','music/islands/island-04.mp3','music/islands/island-05.mp3','music/islands/island-06.mp3'],
+    wild: ['music/battles/wild-pokemon.mp3'],
+    rare: ['music/battles/rare-pokemon.mp3'],
+    rocket: ['music/events/team-rocket.mp3'],
+    trainer: ['music/events/trainer-challenge.mp3'],
+    gym: ['music/events/gym-challenge.mp3'],
+    fishing: ['music/events/fishing.mp3'],
+    character: ['music/events/character-selection.mp3']
+  };
+  function audioPath(path){ return AUDIO_ROOT + String(path).replace(/^\/+/, ''); }
+  function stopExternalMusic(){
+    if(audioState.music){ audioState.music.pause(); audioState.music.currentTime=0; }
+    audioState.lastTrack=''; window.pfExternalMusicPlaying=false;
+  }
+  function playMusicContext(context, variant=0){
+    if(!window.musicEnabled && typeof musicEnabled!=='undefined' && !musicEnabled) return;
+    const files=musicFiles[context] || musicFiles.islands;
+    const index=context==='islands' ? Math.abs(Number(variant)||0)%files.length : 0;
+    const path=files[index];
+    if(!path || audioState.lastTrack===path && audioState.music && !audioState.music.paused) return;
+    if(!audioState.music){ audioState.music=new Audio(); audioState.music.loop=true; audioState.music.volume=.38; }
+    audioState.music.pause(); audioState.music.src=audioPath(path); audioState.music.currentTime=0;
+    audioState.music.oncanplay=()=>{ if(!audioState.muted){ audioState.music.play().then(()=>{window.pfExternalMusicPlaying=true;}).catch(()=>{window.pfExternalMusicPlaying=false;}); } };
+    audioState.music.onerror=()=>{ window.pfExternalMusicPlaying=false; audioState.lastTrack=''; };
+    audioState.lastTrack=path; audioState.context=context; audioState.music.load();
+  }
+  function playSfxFile(path, volume=.65){
+    if(audioState.muted) return;
+    try{
+      if(!audioState.sfx) audioState.sfx=new Audio();
+      const a=audioState.sfx.cloneNode(); a.src=audioPath(path); a.volume=volume;
+      a.play().catch(()=>{});
+    }catch(_){ }
+  }
+  function playPokemonCry(id){
+    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
+    playSfxFile(`pokemon/cries/${n}.mp3`,.55);
+    audioState.lastPokemonCry=Number(id)||0;
+  }
+  function playPokemonOnomatopoeia(id){
+    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
+    playSfxFile(`pokemon/onomatopeyas/${n}.mp3`,.72);
+  }
+  function playNamedSfx(name){ playSfxFile(`sfx/${name}.mp3`); }
+  window.pfPlayMusicContext=playMusicContext;
+  window.pfPlaySfx=playNamedSfx;
+  window.pfPlayPokemonCry=playPokemonCry;
+  window.pfPlayPokemonOnomatopoeia=playPokemonOnomatopoeia;
+  window.pfAudioFolders={
+    music:'audio/music/', pokemonCries:'audio/pokemon/cries/', pokemonOnomatopoeias:'audio/pokemon/onomatopeyas/',
+    characters:'audio/characters/', sfx:'audio/sfx/'
+  };
+
+  // Audio global: permite silenciar tanto archivos como música sintetizada.
+  const oldToggleMusic=window.toggleMusic;
+  window.toggleMusic=function(){
+    if(audioState.music){
+      audioState.muted=!audioState.muted;
+      if(audioState.muted){audioState.music.pause();window.pfExternalMusicPlaying=false;}
+      else if(audioState.music.src){audioState.music.play().then(()=>window.pfExternalMusicPlaying=true).catch(()=>{});}
+      const b=$('btn-music'); if(b) b.innerHTML=`${audioState.muted?'🔇':'🎵'}<span class="m-lbl">Audio</span>`;
+      if(typeof toast==='function') toast(audioState.muted?'🔇 Audio silenciado':'🎵 Audio activado');
+      if(typeof musicEnabled!=='undefined') musicEnabled=!audioState.muted;
+    } else if(oldToggleMusic) oldToggleMusic();
+  };
+  const oldNextMusic=window.nextMusicTrack;
+  window.nextMusicTrack=function(){
+    const ctx=audioState.context||'islands';
+    if(ctx==='islands'){
+      const current=musicFiles.islands.indexOf(audioState.lastTrack);
+      playMusicContext('islands',(current+1+musicFiles.islands.length)%musicFiles.islands.length);
+      if(typeof toast==='function') toast('🎶 Cambiando música de isla');
+    } else if(oldNextMusic) oldNextMusic();
+  };
+
+  // Efectos por acción: fallan silenciosamente y conservan el sonido original como respaldo.
+  const oldStartCombat=window.startCombat;
+  if(typeof oldStartCombat==='function') window.startCombat=function(wild){
+    const result=oldStartCombat.apply(this,arguments);
+    let ctx='wild';
+    if(wild?.isGymLeader) ctx='gym';
+    else if(wild?.isRocket || wild?.teamRocket || /rocket/i.test(wild?.trainerName||'')) ctx='rocket';
+    else if(wild?.isTrainerBattle) ctx='trainer';
+    else if(wild?.isLegendary || wild?.isRare || wild?.shiny || wild?.rarity==='rare') ctx='rare';
+    playMusicContext(ctx);
+    playNamedSfx('battle-start');
+    return result;
+  };
+  const oldEndCombat=window.endCombat;
+  if(typeof oldEndCombat==='function') window.endCombat=function(){
+    const r=oldEndCombat.apply(this,arguments); playNamedSfx('battle-end');
+    setTimeout(()=>{if(!(typeof activeCombat!=='undefined' && activeCombat)) playMusicContext('islands',getIslandMusicIndex());},250); return r;
+  };
+  function getIslandMusicIndex(){
+    try{
+      const x=state.player.x,y=state.player.y;
+      let nearest=0,best=Infinity;
+      (state.islands||[]).forEach((isl,i)=>{const d=Math.hypot((isl.gx*STEP)-x,(isl.gy*STEP)-y);if(d<best){best=d;nearest=i;}});
+      return nearest;
+    }catch(_){return 0;}
+  }
+  const oldFishing=window.startFishingMinigame;
+  if(typeof oldFishing==='function') window.startFishingMinigame=function(){const r=oldFishing.apply(this,arguments);playMusicContext('fishing');playNamedSfx('fishing-bite');return r;};
+  const oldCancelFishing=window.cancelFishing;
+  if(typeof oldCancelFishing==='function') window.cancelFishing=function(){const r=oldCancelFishing.apply(this,arguments);if(!(typeof activeCombat!=='undefined'&&activeCombat))playMusicContext('islands',getIslandMusicIndex());return r;};
+  const oldRocket=window.triggerTeamRocketEvent;
+  if(typeof oldRocket==='function') window.triggerTeamRocketEvent=function(){const r=oldRocket.apply(this,arguments);playMusicContext('rocket');playNamedSfx('rocket-arrive');return r;};
+
+  // Refuerza efectos ya existentes con archivos externos opcionales.
+  ['playSfxHit','playSfxPickup','playSfxAttack'].forEach((name)=>{
+    const original=window[name]; if(typeof original!=='function')return;
+    window[name]=function(){ const result=original.apply(this,arguments); playNamedSfx(name==='playSfxHit'?'pokemon-hit':name==='playSfxPickup'?'item-pickup':'pokemon-attack'); return result; };
+  });
+  const oldExecuteMove=window.executePlayerMove;
+  if(typeof oldExecuteMove==='function') window.executePlayerMove=function(){playNamedSfx('pokemon-attack');return oldExecuteMove.apply(this,arguments);};
+
+  // 151 Pokémon: el HUD reproduce el grito al primer toque y onomatopeya al segundo.
+  const hud=$('active-pet-hud');
+  if(hud) hud.addEventListener('click',()=>{
+    const pet=typeof getActivePet==='function'?getActivePet():null;
+    if(!pet)return;
+    if((pet.clickCount||0)===1) playPokemonCry(pet.id);
+    else if((pet.clickCount||0)===2) playPokemonOnomatopoeia(pet.id);
+  },true);
+
+  // Selección de protagonista: audio opcional por clave de personaje.
+  document.addEventListener('click',e=>{
+    const card=e.target.closest('.trainer-card.selected, .trainer-card, .starter-card');
+    if(card){
+      if(card.classList.contains('starter-card')) playSfxFile('sfx/pokemon-select.mp3',.7);
+      else { const key=(card.dataset.trainer||card.dataset.id||card.textContent||'').toLowerCase(); const slug=key.includes('misty')?'misty':key.includes('brock')?'brock':'ash'; playSfxFile(`characters/${slug}-select.mp3`,.7); }
+    }
+    if(e.target.closest('#btn-cmd-fight')) playNamedSfx('menu-select');
+    if(e.target.closest('#btn-cmd-bag')) playNamedSfx('bag-open');
+    if(e.target.closest('#btn-cmd-switch')) playNamedSfx('pokemon-switch');
+  },true);
+
+  // Revisión de movimientos: rellena huecos con los desbloqueados de nivel más alto.
+  function getPoolFor(pet){
+    const pool=typeof getAllPokemonMovePool==='function'?getAllPokemonMovePool(pet.id):[];
+    return pool.filter(m=>(Number(m.unlockLvl)||1)<=(Number(pet.level)||1));
+  }
+  function completeFourMoves(pet){
+    const pool=getPoolFor(pet);
+    const keys=Array.isArray(pet.equippedMoveKeys)?pet.equippedMoveKeys.filter(k=>pool.some(m=>m.key===k)):[];
+    // Prioriza los movimientos de mayor nivel; conserva los ya equipados.
+    const sorted=pool.slice().sort((a,b)=>(Number(b.unlockLvl)||1)-(Number(a.unlockLvl)||1));
+    for(const m of sorted){if(keys.length>=4)break;if(!keys.includes(m.key))keys.push(m.key);}
+    pet.equippedMoveKeys=keys.slice(0,4);
+    if(typeof applySelectedPokedexMovesAndAbility==='function') applySelectedPokedexMovesAndAbility(pet);
+    return {pool,keys:pet.equippedMoveKeys};
+  }
+  async function openBattleMovesReview(){
+    const pet=typeof getActivePet==='function'?getActivePet():null;
+    if(!pet){if(typeof toast==='function')toast('No hay un Pokémon activo.');return;}
+    // Consultar ambas fuentes antes de construir la lista: Pokédex y PokéAPI.
+    let dexMoves=[], apiMoves=[];
+    try {
+      const results=await Promise.all([
+        typeof loadLevelUpMovesForPokemon==='function'?loadLevelUpMovesForPokemon(pet.id):Promise.resolve([]),
+        typeof loadPokemonCompatibleMoves==='function'?loadPokemonCompatibleMoves(pet.id,pet.level):Promise.resolve([])
+      ]);
+      dexMoves=results[0]||[]; apiMoves=results[1]||[];
+    } catch(_) {}
+    if(typeof mergePokemonMoveSources==='function') mergePokemonMoveSources(pet.id,dexMoves,apiMoves);
+    const {pool,keys}=completeFourMoves(pet);
+    const modal=$('generic-modal'),title=$('modal-title'),body=$('modal-content');
+    if(!modal||!body)return;
+    if(typeof stopPokedexSpeech==='function')stopPokedexSpeech();
+    $('btn-dex-tts').style.display='none';
+    title.textContent=`⚔️ Movimientos de ${KANTO_NAMES_ES[pet.id]||'Pokémon'} · Nv.${pet.level}`;
+    modal.style.display='flex';
+    body.innerHTML=`<p style="margin:0;font-size:12px;font-weight:800">Elegí hasta 4 movimientos. Si faltaban espacios, se completaron automáticamente con los movimientos disponibles de mayor nivel.</p><div id="pf-battle-move-list" style="display:grid;gap:7px"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="f-btn f-btn-green" id="pf-save-battle-moves">✅ Guardar movimientos</button><button class="f-btn" id="pf-auto-fill-moves">✨ Completar mejores 4</button></div>`;
+    const list=$('pf-battle-move-list');
+    function render(){
+      list.innerHTML='';
+      if(!pool.length){const empty=document.createElement('p');empty.textContent='No se pudieron cargar movimientos para este Pokémon. Revisá la conexión e intentá nuevamente.';list.appendChild(empty);return;}
+      pool.slice().sort((a,b)=>(Number(b.unlockLvl)||1)-(Number(a.unlockLvl)||1)).forEach(m=>{
+        const selected=pet.equippedMoveKeys.includes(m.key);
+        const row=document.createElement('label');row.style.cssText=`display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border:2px solid #14181f;border-radius:9px;background:${selected?'#fef08a':'#fff'}`;
+        const info=document.createElement('span');info.textContent=`${m.name||m.key} · ${m.type||'Normal'} · Pot. ${m.power||0} · Nv.${m.unlockLvl||1}`;
+        const check=document.createElement('input');check.type='checkbox';check.checked=selected;check.style.width='20px';check.style.height='20px';
+        check.onchange=()=>{let arr=[...pet.equippedMoveKeys];if(check.checked){if(arr.length>=4){check.checked=false;if(typeof toast==='function')toast('Máximo 4 movimientos. Quitá uno primero.');return;}arr.push(m.key);}else arr=arr.filter(k=>k!==m.key);pet.equippedMoveKeys=arr;render();};
+        row.append(info,check);list.appendChild(row);
+      });
+      const count=document.createElement('b');count.textContent=`Equipados: ${pet.equippedMoveKeys.length}/4`;list.prepend(count);
+    }
+    render();
+    $('pf-auto-fill-moves').onclick=()=>{pet.equippedMoveKeys=[];completeFourMoves(pet);render();};
+    $('pf-save-battle-moves').onclick=()=>{
+      if(!pet.equippedMoveKeys.length){if(typeof toast==='function')toast('Equipá al menos un movimiento.');return;}
+      if(typeof applySelectedPokedexMovesAndAbility==='function')applySelectedPokedexMovesAndAbility(pet);
+      if(typeof ensureMovePP==='function')ensureMovePP(pet);
+      if(typeof saveGame==='function')saveGame();
+      if(typeof updateCombatUI==='function' && typeof activeCombat!=='undefined' && activeCombat)updateCombatUI();
+      modal.style.display='none'; if(typeof toast==='function')toast(`⚔️ ${pet.moves.length} movimientos guardados.`);
+    };
+  }
+  window.openBattleMovesReview=openBattleMovesReview;
+  function addMoveReviewButton(){
+    const auto=$('pf-auto-battle');if(!auto||$('pf-review-moves'))return;
+    const btn=document.createElement('button');btn.id='pf-review-moves';btn.type='button';btn.className='pf-auto-battle';
+    btn.textContent='📖 Revisar movimientos';btn.style.background='linear-gradient(180deg,#60a5fa,#2563eb)';btn.onclick=openBattleMovesReview;
+    auto.insertAdjacentElement('afterend',btn);
+  }
+  const addReviewStyle=document.createElement('style');
+  addReviewStyle.textContent=`#pf-auto-battle,#pf-review-moves{width:100%;margin-top:6px;border:2px solid #0f172a;border-radius:9px;padding:9px;font-weight:900;font-size:13px;cursor:pointer;box-shadow:0 3px 0 #0f172a} .rf-console-inner{gap:6px}`;
+  document.head.appendChild(addReviewStyle);
+  const battleObserver=new MutationObserver(addMoveReviewButton);battleObserver.observe(document.body,{subtree:true,childList:true});
+  setInterval(()=>{
+    if(typeof state==='undefined'||!state.started||(typeof activeCombat!=='undefined'&&activeCombat)||(typeof fishingState!=='undefined'&&fishingState.active)||['rocket','trainer','gym','rare','wild','fishing'].includes(audioState.context))return;
+    const idx=getIslandMusicIndex();
+    if(audioState.context!=='islands'||audioState.lastTrack!==musicFiles.islands[idx])playMusicContext('islands',idx);
+  },5000);
+})();
+</script>
+
+
+<!-- POKEFORAGER AUDIO MANAGER - módulo independiente -->
+<style>
+#pfa-open{position:fixed;right:12px;bottom:12px;z-index:99990;border:2px solid #e8c45b;border-radius:12px;background:#172536;color:#fff;padding:10px 13px;font-weight:800;box-shadow:0 4px 16px #0008}
+#pfa-panel{position:fixed;inset:auto 10px 62px 10px;max-height:78vh;overflow:auto;z-index:99991;background:#111d2b;color:#f4f6fa;border:2px solid #e8c45b;border-radius:15px;padding:14px;box-shadow:0 8px 30px #000b;font:14px system-ui;display:none}
+#pfa-panel h2{margin:0 0 10px;font-size:19px}#pfa-panel h3{margin:14px 0 6px;font-size:14px;color:#f2d477}
+#pfa-panel button,#pfa-panel select,#pfa-panel input{font:inherit;border-radius:8px;padding:8px;border:1px solid #718096}
+#pfa-panel button{background:#263d55;color:#fff;margin:3px}
+#pfa-panel select{background:#fff;color:#17202b;max-width:100%}
+#pfa-panel input[type=range]{width:100%;padding:0}
+.pfa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pfa-box{background:#1c2b3d;border-radius:10px;padding:9px}
+.pfa-muted{font-size:12px;color:#b9c5d3}.pfa-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#pfa-status{padding:8px;background:#263d55;border-radius:8px;margin-top:8px;overflow-wrap:anywhere}
+@media(min-width:700px){#pfa-panel{left:auto;width:420px;right:14px;bottom:68px}}
+</style>
+<button id="pfa-open" type="button">♫ Audio</button>
+<section id="pfa-panel" aria-label="Administrador de audio">
+  <div class="pfa-row" style="justify-content:space-between"><h2>Administrador de audio</h2><button id="pfa-close">Cerrar ✕</button></div>
+  <div class="pfa-muted">Módulo independiente · música, efectos y onomatopeyas</div>
+  <h3>Volúmenes</h3>
+  <div class="pfa-grid">
+    <div class="pfa-box">General <b id="pfa-master-v">80%</b><input id="pfa-master" type="range" min="0" max="100" value="80"></div>
+    <div class="pfa-box">Música <b id="pfa-music-v">65%</b><input id="pfa-music" type="range" min="0" max="100" value="65"></div>
+    <div class="pfa-box">Efectos <b id="pfa-fx-v">85%</b><input id="pfa-fx" type="range" min="0" max="100" value="85"></div>
+    <div class="pfa-box">Onomatopeyas <b id="pfa-ono-v">90%</b><input id="pfa-ono" type="range" min="0" max="100" value="90"></div>
+  </div>
+  <h3>Música por evento</h3>
+  <div class="pfa-row"><select id="pfa-context">
+    <option value="music/islands/island-01">Isla 1</option><option value="music/islands/island-02">Isla 2</option>
+    <option value="music/battles/wild">Batalla salvaje</option><option value="music/battles/rare">Pokémon raro</option>
+    <option value="music/battles/legendary">Pokémon legendario</option><option value="music/battles/trainers">Entrenadores</option>
+    <option value="music/battles/gyms">Gimnasios</option><option value="music/events/rocket">Equipo Rocket</option>
+    <option value="music/events/fishing">Pesca</option><option value="music/events/other">Otros eventos</option>
+    <option value="music/menus/characters">Selección de personajes</option><option value="music/menus/title">Menú principal</option>
+  </select></div>
+  <div class="pfa-row"><button id="pfa-play">▶ Reproducir playlist</button><button id="pfa-pause">Ⅱ Pausar</button><button id="pfa-next">Siguiente ▶|</button><button id="pfa-stop">■ Detener</button></div>
+  <div id="pfa-track" class="pfa-muted">Sin pista cargada</div>
+  <h3>Probar efectos</h3>
+  <div class="pfa-row"><select id="pfa-fxcat">
+    <option value="effects/ui">Interfaz</option><option value="effects/battle">Batalla</option>
+    <option value="effects/capture">Captura</option><option value="effects/buildings">Construcciones</option>
+    <option value="effects/events">Eventos</option><option value="effects/environment">Ambiente</option>
+    <option value="effects/trainer">Entrenadores</option><option value="effects/pokemon">Pokémon</option>
+  </select><button id="pfa-testfx">Probar efecto</button></div>
+  <h3>Probar onomatopeyas</h3>
+  <div class="pfa-row"><select id="pfa-onocat">
+    <option value="onomatopoeias/attacks">Ataques</option><option value="onomatopoeias/reactions">Reacciones</option>
+    <option value="onomatopoeias/characters">Personajes</option><option value="onomatopoeias/pokemon/025-pikachu">Pikachu</option>
+  </select><button id="pfa-testono">Probar sonido</button></div>
+  <div id="pfa-status">Listo. Elegí una categoría para reproducir su lista.</div>
+  <p class="pfa-muted">Los audios se agregan en /audio. Cada carpeta tiene un JSON que enumera sus archivos. El navegador no puede descubrir MP3 automáticamente sin un manifiesto.</p>
+</section>
+<script>
+(function(){
+'use strict';
+const ROOT='audio/';
+const $=id=>document.getElementById(id);
+const manager={master:.8,music:.65,fx:.85,ono:.9,context:'music/islands/island-01',musicAudio:new Audio(),musicList:[],musicIndex:0,token:0};
+manager.musicAudio.preload='auto';
+const status=t=>{$('pfa-status').textContent=t;};
+function vol(){manager.musicAudio.volume=manager.master*manager.music;}
+function fileUrl(folder,file){return ROOT+folder.replace(/^\/|\/$/g,'')+'/'+file.split('/').map(encodeURIComponent).join('/');}
+async function readList(folder,key){
+  const url=ROOT+folder+'/playlist.json';
+  const res=await fetch(url,{cache:'no-store'});
+  if(!res.ok) throw Error('No se encontró '+url);
+  const data=await res.json();
+  return (data[key]||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
+}
+async function loadMusic(folder,autoplay=true){
+  const token=++manager.token; manager.context=folder;
+  manager.musicAudio.pause(); manager.musicList=[]; manager.musicIndex=0;
+  try{
+    const res=await fetch(ROOT+folder+'/playlist.json',{cache:'no-store'});
+    if(!res.ok) throw Error('No se encontró el manifiesto: '+folder);
+    const data=await res.json();
+    const tracks=(data.tracks||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
+    if(token!==manager.token)return;
+    if(!tracks.length){$('pfa-track').textContent='Playlist vacía: '+folder;status('Agregá nombres de archivos en '+folder+'/playlist.json');return;}
+    manager.musicList=tracks;manager.musicIndex=0;
+    $('pfa-track').textContent=tracks.length+' pistas · '+folder;
+    if(autoplay) await playTrack();
+  }catch(e){if(token===manager.token)status(e.message);}
+}
+async function playTrack(){
+  if(!manager.musicList.length)return;
+  const attempts=manager.musicList.length;
+  for(let n=0;n<attempts;n++){
+    const name=manager.musicList[manager.musicIndex];
+    manager.musicAudio.src=fileUrl(manager.context,name);vol();
+    try{await manager.musicAudio.play();$('pfa-track').textContent='♫ '+name+' ('+(manager.musicIndex+1)+'/'+manager.musicList.length+')';status('Reproduciendo '+name);return;}
+    catch(e){manager.musicIndex=(manager.musicIndex+1)%manager.musicList.length;}
+  }
+  status('No se pudo reproducir ninguna pista. Revisá nombres y formatos en playlist.json.');
+}
+function next(){if(!manager.musicList.length)return;manager.musicIndex=(manager.musicIndex+1)%manager.musicList.length;playTrack();}
+manager.musicAudio.addEventListener('ended',next);
+manager.musicAudio.addEventListener('error',()=>{if(manager.musicList.length)next();});
+async function playSound(folder,kind){
+  try{
+    const res=await fetch(ROOT+folder+'/sounds.json',{cache:'no-store'});
+    if(!res.ok)throw Error('No se encontró '+folder+'/sounds.json');
+    const data=await res.json();
+    const sounds=(data.sounds||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
+    if(!sounds.length){status('No hay sonidos cargados en '+folder);return;}
+    const sound=sounds[Math.floor(Math.random()*sounds.length)];
+    const a=new Audio(fileUrl(folder,sound));
+    const gain=manager.master*(kind==='ono'?manager.ono:manager.fx);
+    a.volume=gain;
+    await a.play();status('Probando '+sound);
+  }catch(e){status(e.message);}
+}
+$('pfa-open').onclick=()=>$('pfa-panel').style.display='block';
+$('pfa-close').onclick=()=>$('pfa-panel').style.display='none';
+$('pfa-context').onchange=e=>loadMusic(e.target.value,true);
+$('pfa-play').onclick=()=>manager.musicList.length?manager.musicAudio.play().catch(()=>{}):loadMusic($('pfa-context').value,true);
+$('pfa-pause').onclick=()=>manager.musicAudio.pause();
+$('pfa-next').onclick=next;
+$('pfa-stop').onclick=()=>{manager.musicAudio.pause();manager.musicAudio.currentTime=0;status('Música detenida');};
+$('pfa-testfx').onclick=()=>playSound($('pfa-fxcat').value,'fx');
+$('pfa-testono').onclick=()=>playSound($('pfa-onocat').value,'ono');
+[['master','master-v'],['music','music-v'],['fx','fx-v'],['ono','ono-v']].forEach(([key,label])=>{
+  $('pfa-'+key).oninput=e=>{manager[key]=Number(e.target.value)/100;$('pfa-'+label).textContent=e.target.value+'%';vol();};
+});
+window.PokeForagerAudio={
+  setContext:(folder)=>{if(typeof folder==='string'&&folder.startsWith('music/')){$('pfa-context').value=folder;loadMusic(folder,true);}},
+  playEffect:(folder)=>playSound(folder,'fx'),
+  playOnomatopoeia:(folder)=>playSound(folder,'ono'),
+  stop:()=>{manager.musicAudio.pause();manager.musicAudio.currentTime=0;},
+  getContext:()=>manager.context
+};
+})();
+</script>
+<!-- FIN POKEFORAGER AUDIO MANAGER -->
 
 </body>
 </html>
