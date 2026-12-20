@@ -1067,6 +1067,7 @@
     <button class="pill-mini" onclick="toggleResourcesDrawer()" id="btn-res-toggle">💰 <span id="res-money-mini">140</span> ▼</button>
     <button class="explore-toggle-pill" id="btn-auto-explore" onclick="toggleAutoExplore()" title="Envía a tu Pokémon a recolectar recursos suavemente como apoyo (no ataca Pokémon)">⚡ Recolectar: OFF</button>
     <button class="pill-mini" style="background:#dbeafe;" onclick="openTutorialModal(0)" title="Ver objetivo del juego y guía de menús">❓ Guía</button>
+    <button class="pill-mini" style="background:#dcfce7;" onclick="PF.open()" title="Cuenta, perfil y multijugador">👤 Cuenta</button>
     <div class="pill-mini" id="active-mission-pill" style="display:none;background:#fef08a;cursor:pointer;" onclick="clearActiveMission()" title="Toca para quitar misión">🎯 <span id="active-mission-text"></span></div>
   </div>
 
@@ -7692,6 +7693,27 @@ function render() {
   // 7. Entrenador Jugador Detallado (Ash, Misty, Brock o desbloqueado)
   drawDetailedTrainer(ctx, state.player.x, state.player.y, state.player.facing, state.player.walkTime, state.selectedTrainer || 'ash');
 
+  // Entrenadores conectados: presencia remota dibujada en el mismo mundo y cámara.
+  if (window.PF && window.PF.remotePlayers) {
+    for (const other of window.PF.remotePlayers.values()) {
+      if (!other || !Number.isFinite(Number(other.x)) || !Number.isFinite(Number(other.y))) continue;
+      if (Math.hypot(Number(other.x)-state.player.x, Number(other.y)-state.player.y) > 950) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.43;
+      drawDetailedTrainer(ctx, Number(other.x), Number(other.y), Number(other.facing)||1,
+        Number(other.walkTime)||0, other.trainer || 'ash');
+      ctx.restore();
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = 'rgba(15,23,42,.82)';
+      ctx.font = 'bold 12px Trebuchet MS';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(other.username || 'Entrenador').slice(0,18), Number(other.x), Number(other.y)-34);
+      ctx.restore();
+    }
+  }
+
+
   // 7b. Flecha guía dorada alrededor del entrenador apuntando al recurso más cercano de la misión activa
   if (state.activeMission && Array.isArray(state.activeMission.reqs)) {
     const missingReq = state.activeMission.reqs.find(r => (state[r.res] || 0) < (r.need || 0));
@@ -8927,6 +8949,232 @@ requestAnimationFrame(gameLoop);
 
 <!-- POKEFORAGER AUDIO MANAGER - módulo independiente -->
 
+
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="./pf-config.js"></script>
+<style>
+#pf-account-fab{position:fixed;right:10px;top:64px;z-index:80}
+#pf-account-overlay{position:fixed;inset:0;z-index:300;background:rgba(8,15,28,.86);display:none;align-items:center;justify-content:center;padding:14px}
+#pf-account-panel{width:min(520px,96vw);max-height:90vh;overflow:auto;background:#fff8e7;border:4px solid #14181f;border-radius:16px;box-shadow:0 7px 0 #14181f;color:#23180c}
+#pf-account-panel header{position:sticky;top:0;background:#ffcb05;padding:12px 15px;border-bottom:3px solid #14181f;font-weight:900;display:flex;justify-content:space-between;align-items:center}
+#pf-account-panel main{padding:14px;display:flex;flex-direction:column;gap:10px}
+#pf-account-panel input{width:100%;padding:11px;border:2px solid #14181f;border-radius:9px;font-size:16px;user-select:text}
+#pf-account-panel .pf-row{display:flex;gap:8px;flex-wrap:wrap}
+#pf-account-panel .pf-row>*{flex:1}
+#pf-account-panel .pf-note{font-size:12px;line-height:1.4;color:#475569}
+#pf-account-panel .pf-avatar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:7px}
+#pf-account-panel .pf-avatar{background:white;border:2px solid #14181f;border-radius:9px;padding:5px;text-align:center;font-size:10px;font-weight:900}
+#pf-account-panel .pf-avatar img{width:48px;height:48px;object-fit:contain;image-rendering:pixelated}
+#pf-account-panel .pf-avatar.selected{background:#fef08a;border-color:#b45309}
+#pf-account-status{font-size:12px;font-weight:900;min-height:18px}
+</style>
+<div id="pf-account-overlay" role="dialog" aria-modal="true" aria-label="Cuenta de PokéForager">
+ <section id="pf-account-panel">
+  <header><span>👤 Cuenta y perfil PokéForager</span><button class="f-btn f-btn-red" onclick="PF.close()">✕</button></header>
+  <main id="pf-account-main">
+   <div id="pf-auth-view">
+    <p style="margin:0;font-weight:900">Guardá tu progreso en la nube y encontrá otros entrenadores.</p>
+    <label>Usuario <input id="pf-username" maxlength="18" autocomplete="username" placeholder="Tu usuario (3 a 18 caracteres)"></label>
+    <label>Clave numérica de 4 cifras <input id="pf-pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="current-password" placeholder="••••"></label>
+    <div class="pf-row"><button class="f-btn f-btn-green" id="pf-login">Iniciar sesión</button><button class="f-btn f-btn-blue" id="pf-register">Crear cuenta</button></div>
+    <p class="pf-note">El usuario no distingue mayúsculas/minúsculas. La clave se guarda protegida en el servidor, no en el navegador. Una clave de 4 cifras es fácil de adivinar: usá un usuario único y no reutilices esta clave en otros servicios.</p>
+   </div>
+   <div id="pf-profile-view" style="display:none">
+    <div id="pf-profile-summary" style="font-weight:900"></div>
+    <div class="pf-row"><button class="f-btn f-btn-blue" id="pf-save-avatar">Guardar avatar</button><button class="f-btn f-btn-red" id="pf-logout">Cerrar sesión</button></div>
+    <div id="pf-conflict-actions" style="display:none;border:2px solid #b45309;background:#fef3c7;border-radius:9px;padding:9px;gap:7px"><b>⚠️ Hay dos versiones de tu partida.</b><div class="pf-row"><button class="f-btn f-btn-blue" id="pf-use-cloud">Cargar partida de la nube</button><button class="f-btn f-btn-green" id="pf-keep-local">Conservar esta partida</button></div></div>
+    <b>Elegí tu imagen de perfil entre tus Pokémon atrapados:</b>
+    <div id="pf-avatar-grid" class="pf-avatar-grid"></div>
+    <p class="pf-note">Tu perfil también comparte el personaje entrenador que tenés equipado. En el mundo, los demás jugadores aparecen semitransparentes.</p>
+   </div>
+   <div id="pf-account-status" aria-live="polite"></div>
+  </main>
+ </section>
+</div>
+<script>
+(function(){
+ 'use strict';
+ const cfg=window.PF_CONFIG||{};
+ const $=id=>document.getElementById(id);
+ const norm=u=>String(u||'').trim().normalize('NFKC').toLowerCase();
+ let client=null, session=null, channel=null, avatarChoice=null, saveTimer=null, presenceTimer=null, cloudRevision=0, saveInFlight=false, saveAgain=false, cloudConflict=false;
+ const remotePlayers=new Map();
+ const authView=$('pf-auth-view'), profileView=$('pf-profile-view'), status=$('pf-account-status');
+ function say(msg,bad=false){status.textContent=msg;status.style.color=bad?'#b91c1c':'#166534'}
+ function ready(){return !!(window.supabase&&cfg.url&&cfg.anonKey&&!cfg.url.includes('TU_'))}
+ function getClient(){if(!client&&ready())client=window.supabase.createClient(cfg.url,cfg.anonKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});return client}
+ function valid(){const u=norm($('pf-username').value),p=$('pf-pin').value; if(!/^[a-z0-9_]{3,18}$/.test(u)){say('Usuario: 3-18 caracteres (letras, números o _).',true);return false} if(!/^\d{4}$/.test(p)){say('La clave debe tener exactamente 4 números.',true);return false} return true}
+ async function accountAction(action,username,pin){
+  const c=getClient();if(!c)throw Error('Primero configurá la URL y la clave pública de Supabase en pf-config.js.');
+  const r=await fetch(cfg.url.replace(/\/$/,'')+'/functions/v1/account',{method:'POST',headers:{'Content-Type':'application/json','apikey':cfg.anonKey,'Authorization':'Bearer '+cfg.anonKey},body:JSON.stringify({action,username,pin})});
+  const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'No se pudo completar la operación.');
+  if(data.token_hash){const v=await c.auth.verifyOtp({token_hash:data.token_hash,type:'magiclink'});if(v.error)throw v.error;session=v.data.session}
+  return data;
+ }
+ function localSnapshot(){try{return JSON.parse(localStorage.getItem('pokeforager_save_v3')||'null')}catch(_){return null}}
+ async function cloudLoadOrMigrate(){
+  if(!session)return;
+  const c=getClient();const {data,error}=await c.from('game_saves').select('save_data,updated_at,revision').eq('user_id',session.user.id).maybeSingle();
+  if(error)throw error;
+  if(data&&data.save_data){
+   let hadConflict=false;
+   const pending=localStorage.getItem('pf_cloud_save_pending')==='1';
+   const local= pending ? localSnapshot() : null;
+   const pendingBase=Number(localStorage.getItem('pf_cloud_pending_base_revision')||0);
+   cloudRevision=Number(data.revision)||1;
+   if(pending&&local){
+    if(pendingBase===cloudRevision){
+     Object.assign(state,local);
+     await cloudSaveNow();
+     say('Se recuperaron y sincronizaron los cambios que quedaron pendientes sin conexión.');
+    }else{
+     Object.assign(state,local);
+     cloudConflict=true;hadConflict=true;$('pf-conflict-actions').style.display='block';
+     say('Hay cambios locales sin sincronizar y una partida más nueva en la nube. Elegí qué versión conservar.',true);
+    }
+   }else{
+    const localCandidate=localSnapshot();
+    const localHasProgress=!!(localCandidate&&localCandidate.started&&((localCandidate.team||[]).length||(localCandidate.pokedex||[]).length));
+    const sameSave=localCandidate&&JSON.stringify(localCandidate)===JSON.stringify(data.save_data);
+    if(localHasProgress&&!sameSave){
+     Object.assign(state,localCandidate);
+     cloudConflict=true;hadConflict=true;$('pf-conflict-actions').style.display='block';
+     say('Este dispositivo también tiene una partida local. Elegí si querés conservarla o cargar la partida de la nube.',true);
+    }else Object.assign(state,data.save_data);
+   }
+   try{applyWorldDimensions()}catch(_){}
+   try{Object.keys(state.buildingCoords||{}).forEach(k=>{if(BUILDING_SPOTS[k])Object.assign(BUILDING_SPOTS[k],state.buildingCoords[k])})}catch(_){}
+   localStorage.setItem('pokeforager_save_v3',JSON.stringify(state));
+   if(state.started&&state.team&&state.team.length){$('starter-modal').style.display='none';state.team.slice(0,6).forEach(p=>fetchPokemonData(p.id).catch(()=>{}));updateHUD();ensureGuidedMission()}
+   if(!hadConflict)say('Partida recuperada de la nube. ¡No perdiste tu progreso!');
+  }else{
+   cloudRevision=0;
+   const local=localSnapshot();
+   if(local){Object.assign(state,local);if(state.started&&state.team&&state.team.length){$('starter-modal').style.display='none';updateHUD()}}
+   await cloudSaveNow();
+   say(local?'Tu partida de este navegador se guardó en tu cuenta.':'Cuenta lista. Tu partida se guardará en esta cuenta.');
+  }
+  await loadProfile();
+  await startPresence();
+ }
+ async function cloudSaveNow(){
+  if(!session||cloudConflict)return;
+  if(!navigator.onLine){if(!localStorage.getItem('pf_cloud_save_pending'))localStorage.setItem('pf_cloud_pending_base_revision',String(cloudRevision));localStorage.setItem('pf_cloud_save_pending','1');return}
+  if(saveInFlight){saveAgain=true;return}
+  saveInFlight=true;
+  try{
+   const snapshot=JSON.parse(JSON.stringify(state));
+   const {data,error}=await getClient().rpc('save_game_state',{p_save_data:snapshot,p_expected_revision:cloudRevision});
+   if(error)throw error;
+   const result=Array.isArray(data)?data[0]:data;
+   if(!result?.ok){cloudRevision=Number(result.current_revision)||cloudRevision;cloudConflict=true;if($('pf-conflict-actions'))$('pf-conflict-actions').style.display='block';say('Hay una partida más nueva guardada desde otro dispositivo. Elegí qué versión conservar.',true);return}
+   cloudRevision=Number(result.current_revision)||cloudRevision+1;
+   localStorage.removeItem('pf_cloud_save_pending');
+   localStorage.removeItem('pf_cloud_pending_base_revision');
+  }catch(error){
+   if(!localStorage.getItem('pf_cloud_save_pending'))localStorage.setItem('pf_cloud_pending_base_revision',String(cloudRevision));
+   localStorage.setItem('pf_cloud_save_pending','1');
+   throw error;
+  }finally{
+   saveInFlight=false;
+   if(saveAgain){saveAgain=false;if(!cloudConflict)cloudSaveNow().catch(e=>say('Error guardando en nube: '+e.message,true))}
+  }
+ }
+ function queueSave(){if(!session||cloudConflict)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>cloudSaveNow().catch(e=>say('Error guardando en nube: '+e.message,true)),1200)}
+ async function loadProfile(){
+  const c=getClient();const {data,error}=await c.from('player_profiles').select('username,avatar_pokemon_id').eq('user_id',session.user.id).single();if(error)throw error;
+  $('pf-profile-summary').textContent='Conectado como '+data.username;avatarChoice=data.avatar_pokemon_id||null;renderAvatars();authView.style.display='none';profileView.style.display='block';
+ }
+ function renderAvatars(){
+  const grid=$('pf-avatar-grid');grid.innerHTML='';
+  const team=Array.isArray(state.team)?state.team:[];
+  if(!team.length){grid.textContent='Todavía no atrapaste Pokémon. Volvé cuando tengas uno.';return}
+  team.forEach(p=>{
+   const b=document.createElement('button');b.type='button';b.className='pf-avatar'+(String(avatarChoice)===String(p.id)?' selected':'');
+   const img=document.createElement('img');img.src='https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/'+p.id+'.png';img.alt=p.name||('Pokémon '+p.id);
+   const name=document.createElement('div');name.textContent=p.name||('Pokémon '+p.id);b.append(img,name);b.onclick=()=>{avatarChoice=p.id;renderAvatars()};grid.appendChild(b);
+  });
+ }
+ async function startPresence(){
+  const c=getClient();if(!session||channel)return;
+  channel=c.channel('pf-world-presence',{config:{presence:{key:session.user.id},broadcast:{self:false}}});
+  channel.on('presence',{event:'sync'},()=>{remotePlayers.clear();const all=channel.presenceState();Object.entries(all).forEach(([uid,items])=>{if(uid===session.user.id)return;const p=items&&items[0];if(p&&p.x!==undefined)remotePlayers.set(uid,p)});});
+  channel.on('presence',{event:'join'},()=>{}).on('presence',{event:'leave'},()=>{});
+  const result=await channel.subscribe(async st=>{if(st==='SUBSCRIBED')await trackPresence()});
+  if(result==='CHANNEL_ERROR'||result==='TIMED_OUT')say('No se pudo conectar al multijugador. Revisá la conexión.',true);
+  clearInterval(presenceTimer);
+  presenceTimer=setInterval(()=>{if(channel&&session&&state.started)trackPresence().catch(()=>{})},1200);
+ }
+ async function trackPresence(){
+  if(!channel||!session||!state.started)return;
+  const x=Number(state.player.x)||0,y=Number(state.player.y)||0;
+  const item={username:session.user.user_metadata?.username||'Entrenador',x,y,facing:Number(state.player.facing)||1,walkTime:Number(state.player.walkTime)||0,trainer:state.selectedTrainer||'ash',avatarPokemonId:Number(avatarChoice)||null,island:nearestIslandKey(x,y),onlineAt:Date.now()};
+  await channel.track(item);
+ }
+ function nearestIslandKey(x,y){let best=null,d=Infinity;(state.islands||[]).forEach(i=>{const n=Math.hypot(i.gx*STEP-x,i.gy*STEP-y);if(n<d){d=n;best=i}});return best?best.gx+','+best.gy:'0,0'}
+ async function logout(){
+  if(session&&!cloudConflict)await cloudSaveNow().catch(()=>{});
+  clearInterval(presenceTimer);presenceTimer=null;
+  if(channel){await getClient().removeChannel(channel);channel=null}
+  remotePlayers.clear();await getClient().auth.signOut();session=null;cloudRevision=0;cloudConflict=false;
+  authView.style.display='block';profileView.style.display='none';say('Sesión cerrada. Tu partida local sigue guardada.');
+ }
+ async function open(){
+  $('pf-account-overlay').style.display='flex';
+  const c=getClient();if(!c){authView.style.display='block';profileView.style.display='none';say('Configurá Supabase en pf-config.js para activar cuentas.',true);return}
+  const {data}=await c.auth.getSession();session=data.session;
+  if(session){try{await loadProfile();say('Sesión activa.');}catch(e){say(e.message,true)}}else{authView.style.display='block';profileView.style.display='none';say('Podés crear tu cuenta sin borrar la partida actual.')}
+ }
+ async function register(){
+  if(!valid())return;say('Creando cuenta…');
+  try{const u=norm($('pf-username').value),p=$('pf-pin').value;await accountAction('register',u,p);const {data}=await getClient().auth.getSession();session=data.session;if(!session)throw Error('Cuenta creada, pero no se pudo iniciar sesión. Iniciá sesión ahora.');await cloudLoadOrMigrate();}
+  catch(e){say(e.message,true)}
+ }
+ async function login(){
+  if(!valid())return;say('Ingresando…');
+  try{await accountAction('login',norm($('pf-username').value),$('pf-pin').value);const {data}=await getClient().auth.getSession();session=data.session;if(!session)throw Error('No se pudo establecer la sesión.');await cloudLoadOrMigrate();}
+  catch(e){say(e.message,true)}
+ }
+ async function resolveConflict(useCloud){
+  if(!session)return;
+  try{
+   const {data,error}=await getClient().from('game_saves').select('save_data,revision').eq('user_id',session.user.id).single();
+   if(error)throw error;
+   if(useCloud){
+    Object.assign(state,data.save_data);cloudRevision=Number(data.revision)||1;
+    localStorage.setItem('pokeforager_save_v3',JSON.stringify(state));
+    try{applyWorldDimensions();}catch(_){}
+    if(state.started&&state.team?.length){$('starter-modal').style.display='none';updateHUD();}
+    say('Se cargó la versión guardada en la nube.');
+   }else{
+    cloudRevision=Number(data.revision)||0;cloudConflict=false;
+    await cloudSaveNow();say('Tu partida de este dispositivo quedó guardada en la nube.');
+   }
+   cloudConflict=false;$('pf-conflict-actions').style.display='none';
+  }catch(e){say('No se pudo resolver el conflicto: '+e.message,true)}
+ }
+ async function saveAvatar(){
+  if(!session)return;
+  if(!state.team.some(p=>String(p.id)===String(avatarChoice))){say('Elegí un Pokémon que tengas atrapado.',true);return}
+  const {error}=await getClient().from('player_profiles').update({avatar_pokemon_id:Number(avatarChoice)}).eq('user_id',session.user.id);
+  if(error)say(error.message,true);else say('Avatar actualizado.');
+ }
+ async function init(){
+  $('pf-login').onclick=login;$('pf-register').onclick=register;$('pf-logout').onclick=logout;$('pf-save-avatar').onclick=saveAvatar;
+  $('pf-use-cloud').onclick=()=>resolveConflict(true);$('pf-keep-local').onclick=()=>resolveConflict(false);
+  const old=window.saveGame;
+  if(typeof old==='function')window.saveGame=function(manual=false){old(manual);queueSave()};
+  const persistLocal=()=>{try{localStorage.setItem('pokeforager_save_v3',JSON.stringify(state))}catch(e){console.warn('PF local save:',e)}};
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){persistLocal();if(session&&!cloudConflict)cloudSaveNow().catch(()=>{})}});
+  setInterval(()=>{if(state.started){persistLocal();if(session&&!cloudConflict)cloudSaveNow().catch(e=>console.warn('PF autosave:',e))}},15000);
+  window.addEventListener('online',()=>{if(session&&!cloudConflict){say('Conexión recuperada. Sincronizando partida…');cloudSaveNow().catch(e=>say('No se pudo sincronizar: '+e.message,true))}});
+  try{const c=getClient();if(c){const {data}=await c.auth.getSession();session=data.session;if(session){await cloudLoadOrMigrate();}}}catch(e){console.warn('PF cloud init:',e)}
+ }
+ window.PF={open,close(){ $('pf-account-overlay').style.display='none'},remotePlayers};
+ init();
+})();
+</script>
 
 </body>
 </html>
