@@ -1,4 +1,4 @@
-name: Deploy PokéForager backend
+name: Diagnose and deploy PokéForager backend
 
 on:
   workflow_dispatch:
@@ -8,40 +8,93 @@ on:
       - 'supabase/**'
       - '.github/workflows/deploy-supabase.yml'
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
+      - name: Check required secrets and project reference
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SUPABASE_ACCESS_TOKEN" ]] || { echo "::error::Falta SUPABASE_ACCESS_TOKEN o está vacío."; exit 1; }
+          [[ -n "$SUPABASE_PROJECT_REF" ]] || { echo "::error::Falta SUPABASE_PROJECT_REF o está vacío."; exit 1; }
+          [[ -n "$SUPABASE_DB_PASSWORD" ]] || { echo "::error::Falta SUPABASE_DB_PASSWORD o está vacío."; exit 1; }
+          if [[ ! "$SUPABASE_PROJECT_REF" =~ ^[a-z0-9]{20}$ ]]; then
+            echo "::error::SUPABASE_PROJECT_REF no tiene el formato esperado. Revisá el secreto."
+            exit 1
+          fi
+          echo "Los tres secretos están presentes y el formato del identificador parece correcto. No se imprimieron valores."
+
+      - name: Verify Supabase Management API access
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          status="$(curl -sS -o "$response_file" -w '%{http_code}' \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}")"
+          echo "Respuesta HTTP de Supabase: $status"
+          if [[ "$status" != "200" ]]; then
+            message="$(jq -r '.message // .error // "Sin mensaje legible."' "$response_file" 2>/dev/null || true)"
+            echo "::error::La API de Supabase rechazó la consulta. HTTP $status. $message"
+            echo "Revisá el token personal, su vigencia y el acceso al proyecto."
+            rm -f "$response_file"
+            exit 1
+          fi
+          returned_ref="$(jq -r '.id // empty' "$response_file")"
+          if [[ "$returned_ref" != "$SUPABASE_PROJECT_REF" ]]; then
+            echo "::error::La API respondió, pero el identificador del proyecto no coincide."
+            rm -f "$response_file"
+            exit 1
+          fi
+          echo "La API reconoce el token y el proyecto indicado."
+          rm -f "$response_file"
 
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
           version: latest
 
-      - name: Verify Supabase secrets
-        run: |
-          test -n "$SUPABASE_ACCESS_TOKEN" && echo "TOKEN_PRESENTE" || echo "TOKEN_VACIO"
-          test -n "$SUPABASE_PROJECT_REF" && echo "PROJECT_REF_PRESENTE" || echo "PROJECT_REF_VACIO"
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      - name: Show CLI version
+        run: supabase --version
 
       - name: Link project
-        run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+        shell: bash
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
 
       - name: Apply database migrations
-        run: supabase db push --linked
+        shell: bash
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          supabase db push --linked
 
       - name: Deploy account function
-        run: supabase functions deploy account --project-ref "$SUPABASE_PROJECT_REF"
+        shell: bash
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          supabase functions deploy account --project-ref "$SUPABASE_PROJECT_REF"
