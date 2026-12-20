@@ -1111,6 +1111,8 @@
 
     <div class="menu-section-label">🌍 Mundo y Progreso</div>
     <button class="menu-icon-item" onclick="openModal('build')" title="Construir Edificios">🏗️<span class="m-lbl">Construir</span></button>
+    <button class="menu-icon-item" onclick="openBuildingEditor()" title="Mover o eliminar construcciones">🧰<span class="m-lbl">Editar edificios</span></button>
+    <button class="menu-icon-item" onclick="unstuckPlayer()" title="Volver al centro de la isla">🧭<span class="m-lbl">Desatascar</span></button>
     <button class="menu-icon-item" onclick="openModal('craft')" title="Mesa Bonguri">🔨<span class="m-lbl">Craftear</span></button>
     <button class="menu-icon-item" onclick="openModal('islands')" title="Islas de Kanto">🗺️<span class="m-lbl">Islas</span></button>
     <button class="menu-icon-item" onclick="openModal('dungeon')" title="Dungeons Legendarios">🏰<span class="m-lbl">Dungeons</span></button>
@@ -2188,7 +2190,7 @@ const GAMEPLAY_CONFIG_DEFAULTS = {
     nurseryOre: 4, nurseryBerry: 6, nurseryMoney: 120,
     meowthOre: 4, meowthApricorn: 6, meowthMoney: 90
   },
-  world: { islandSize: 460, islandGap: 105, wildPokemonPerIsland: 1, resourceDensity: 1, pokemonSameSizeAsPlayer: false, rocketAlertEnabled: false, rivalTrainersEnabled: true, rivalTrainerCaptureEnabled: true, wildSocialEnabled: true },
+  world: { islandSize: 460, islandGap: 30, wildPokemonPerIsland: 1, resourceDensity: 1, pokemonSameSizeAsPlayer: false, rocketAlertEnabled: false, rivalTrainersEnabled: true, rivalTrainerCaptureEnabled: true, wildSocialEnabled: true },
   npc: { interactionFrequency: 1, dialogueEnabled: true, patrolFrequency: 1 },
   commerce: { buyPriceMultiplier: 1.5, sellPriceMultiplier: 0.5, marketEnabled: true, scamsEnabled: false }
 };
@@ -2218,7 +2220,7 @@ function loadGameplayConfig() {
     const raw=localStorage.getItem('pokeforager_gameplay_config_v1');
     if(raw) mergeGameplayConfig(JSON.parse(raw));
     // Migración de partidas existentes: aplicar puentes más anchos también a guardados anteriores.
-    if (Number(GAMEPLAY_CONFIG.world.islandGap) < 105) { GAMEPLAY_CONFIG.world.islandGap = 105; applyWorldDimensions(); saveGameplayConfig(); }
+    if (Number(GAMEPLAY_CONFIG.world.islandGap) !== 30) { GAMEPLAY_CONFIG.world.islandGap = 30; applyWorldDimensions(); saveGameplayConfig(); }
   } catch(e) { console.warn('No se pudo cargar la configuración',e); }
 }
 function applyWorldDimensions() {
@@ -5141,7 +5143,7 @@ function openModal(type) {
     if (mode === 'shiny') {
       const shinyGrid=document.createElement('div'); shinyGrid.className='grid-list'; shinyGrid.style.gridTemplateColumns='repeat(auto-fill,minmax(105px,1fr))';
       if(!shinyMons.length){const empty=document.createElement('div');empty.className='forager-box';empty.style.padding='14px';empty.textContent='Todavía no capturaste Pokémon shiny. Los que captures aparecerán aquí.';shinyGrid.appendChild(empty);}
-      shinyMons.forEach(p=>{const card=document.createElement('div');card.className='item-card';card.style.cssText='padding:8px;background:#fef3c7;text-align:center;';card.innerHTML=`<div style="font-size:10px;font-weight:900;color:#a16207">✨ SHINY · Nv.${p.level}</div><img src="${getAnimatedPokeUrl(p.id,false)}" onerror="this.onerror=null;this.src='${getStaticPokeUrl(p.id,false)}'" style="width:58px;height:58px;image-rendering:pixelated;filter:hue-rotate(155deg) saturate(1.45) drop-shadow(0 0 5px #facc15)"><div style="font-size:11px;font-weight:900">${KANTO_NAMES_ES[p.id]}</div>`;shinyGrid.appendChild(card);});
+      shinyMons.forEach(p=>{const card=document.createElement('div');card.className='item-card';card.style.cssText='padding:8px;background:#fef3c7;text-align:center;cursor:pointer;';card.innerHTML=`<div style="font-size:10px;font-weight:900;color:#a16207">✨ SHINY · Nv.${p.level}</div><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/shiny/${p.id}.png" onerror="this.onerror=null;this.src='${getStaticPokeUrl(p.id,false)}'" style="width:58px;height:58px;image-rendering:pixelated;filter:drop-shadow(0 0 5px #facc15)"><div style="font-size:11px;font-weight:900">${KANTO_NAMES_ES[p.id]}</div><small>Ver información</small>`;card.onclick=()=>openPokedexDetail(p.id,true,p.uid);shinyGrid.appendChild(card);});
       body.appendChild(shinyGrid); return;
     }
 
@@ -5373,21 +5375,96 @@ function applySelectedPokedexMovesAndAbility(pet) {
   });
 }
 
-async function openPokedexDetail(id) {
+function showDexAnimatedSprite(animatedUrl, staticUrl) {
+  const img = document.getElementById('dex-front-preview');
+  if (!img) return;
+  img.dataset.fallback = '';
+  img.onerror = () => { if (!img.dataset.fallback) { img.dataset.fallback = '1'; img.src = staticUrl; } };
+  img.src = animatedUrl;
+}
+
+async function downloadDexSprite(url, filename, fallbackUrl = '') {
+  try {
+    let response = await fetch(url, {mode:'cors'});
+    let usedUrl = url;
+    if (!response.ok && fallbackUrl) { response = await fetch(fallbackUrl, {mode:'cors'}); usedUrl = fallbackUrl; }
+    if (!response.ok) throw new Error('No se pudo descargar la imagen');
+    const blob = await response.blob();
+    const isGif = blob.type === 'image/gif' || usedUrl.toLowerCase().endsWith('.gif');
+    const finalName = isGif ? filename : filename.replace(/\.gif$/i, '.png');
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = objectUrl; a.download = finalName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
+    if (!isGif) toast('Este Pokémon no tiene sprite animado disponible; se descargó la imagen estática.');
+  } catch (e) {
+    window.open(url, '_blank', 'noopener');
+    toast('Se abrió el sprite en otra pestaña; mantené presionada la imagen para guardarla.');
+  }
+}
+
+function unstuckPlayer() {
+  if (!state || !Array.isArray(state.islands) || !state.islands.length) return;
+  const unlocked = state.islands.filter(i => i.unlocked);
+  const island = unlocked.reduce((best, isl) => {
+    const d = Math.hypot(isl.gx*STEP-state.player.x, isl.gy*STEP-state.player.y);
+    return !best || d < best.d ? {isl,d} : best;
+  }, null)?.isl || unlocked[0] || state.islands[0];
+  state.player.x = island.gx * STEP;
+  state.player.y = island.gy * STEP;
+  state.player.walkTime = 0;
+  state.player.facing = 1;
+  if (state.petPos) { state.petPos.x = state.player.x - 38; state.petPos.y = state.player.y + 15; }
+  Object.keys(keys).forEach(k => keys[k] = false);
+  autoWalkTarget = null;
+  draggingBuildingKey = null;
+  saveGame();
+  toast('🧭 ¡Listo! Te ubicamos en el centro de la isla.');
+}
+
+function openBuildingEditor() {
+  const modal=document.getElementById('generic-modal'), title=document.getElementById('modal-title'), body=document.getElementById('modal-content');
+  modal.style.display='flex'; body.innerHTML=''; title.textContent='🏗️ Editar construcciones';
+  const note=document.createElement('p'); note.textContent='Elegí un edificio para moverlo o eliminarlo. Para moverlo, cerrá esta ventana y arrastrá el edificio por el mapa hasta otra posición de una isla desbloqueada.'; note.style.cssText='font-size:12px;font-weight:800;margin:0 0 8px;'; body.appendChild(note);
+  Object.keys(BUILDING_SPOTS).forEach(key=>{
+    if(!state.buildings[key]) return;
+    const row=document.createElement('div'); row.className='forager-box'; row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px;';
+    const label=document.createElement('b'); label.textContent=BUILDING_SPOTS[key].name;
+    const actions=document.createElement('div'); actions.style.cssText='display:flex;gap:6px;flex-wrap:wrap;';
+    const move=document.createElement('button'); move.className='f-btn f-btn-blue'; move.textContent='↔ Mover'; move.onclick=()=>{closeModal();toast('Arrastrá '+BUILDING_SPOTS[key].name+' hasta el nuevo lugar.');};
+    const del=document.createElement('button'); del.className='f-btn'; del.style.background='#fee2e2'; del.textContent='🗑️ Eliminar'; del.onclick=()=>{if(!confirm('¿Eliminar '+BUILDING_SPOTS[key].name+' de esta partida?'))return;state.buildings[key]=false;if(state.buildingCoords)delete state.buildingCoords[key];saveGame();openBuildingEditor();toast('Construcción eliminada. Podés volver a construirla desde Construir.');};
+    actions.append(move,del); row.append(label,actions); body.appendChild(row);
+  });
+  if(!body.children.length || (body.children.length===1)){const empty=document.createElement('div');empty.className='forager-box';empty.textContent='Todavía no hay construcciones colocadas.';body.appendChild(empty);}
+}
+
+async function openPokedexDetail(id, shinyMode=false, pokemonUid=null) {
   stopPokedexSpeech();
   const data = await fetchPokemonData(id);
+  // Pokédex: usar sprites animados de Generación V (GIF), con PNG estático como respaldo.
+  const spriteFrontAnimated = shinyMode
+    ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/shiny/${id}.gif`
+    : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/${id}.gif`;
+  const spriteBackAnimated = shinyMode
+    ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/back/shiny/${id}.gif`
+    : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/back/${id}.gif`;
+  const spriteFrontStatic = shinyMode ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/shiny/${id}.png` : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+  const spriteBackStatic = shinyMode ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/shiny/${id}.png` : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/${id}.png`;
+  const spriteFront = spriteFrontAnimated;
+  const spriteBack = spriteBackAnimated;
+  if (shinyMode) data.sprite = spriteFront;
   const body = document.getElementById('modal-content');
   const ttsBtn = document.getElementById('btn-dex-tts');
   if (ttsBtn) ttsBtn.style.display = 'inline-flex';
 
-  document.getElementById('modal-title').textContent = `📖 #${String(id).padStart(3, '0')} ${data.nameEs}`;
+  document.getElementById('modal-title').textContent = `${shinyMode ? '✨ SHINY · ' : '📖 '}#${String(id).padStart(3, '0')} ${data.nameEs}`;
   const rawAbilities = Array.isArray(data.abilities) && data.abilities.length ? data.abilities : ['run-away'];
   const [abilitiesList, levelMovesList] = await Promise.all([
     fetchDetailedAbilitiesForPokemon(id, rawAbilities),
     loadLevelUpMovesForPokemon(id)
   ]);
 
-  const ownedPoke = (state.team || []).find(p => p.id === id) || null;
+  const ownedPoke = (state.team || []).find(p => pokemonUid ? p.uid === pokemonUid : p.id === id && (!!p.isShiny === !!shinyMode)) || null;
   const currentLvl = ownedPoke ? Number(ownedPoke.level) || 1 : 1;
   if (ownedPoke && !ownedPoke.selectedAbilityKey && abilitiesList[0]) {
     ownedPoke.selectedAbilityKey = abilitiesList[0].key;
@@ -5407,7 +5484,7 @@ async function openPokedexDetail(id) {
 
   body.innerHTML = `
     <div class="forager-box" style="padding:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
-      <img src="${data.sprite}" style="width:92px;height:92px;image-rendering:pixelated;background:#fff;border:3px solid var(--ink);border-radius:12px;">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><img id="dex-front-preview" src="${spriteFront}" onerror="if(!this.dataset.fallback){this.dataset.fallback='1';this.src='${spriteFrontStatic}';}" style="width:112px;height:112px;object-fit:contain;image-rendering:pixelated;background:#fff;border:3px solid var(--ink);border-radius:12px;"><div style="display:flex;gap:5px;flex-wrap:wrap;"><button class="f-btn f-btn-blue" type="button" onclick="showDexAnimatedSprite('${spriteFront}','${spriteFrontStatic}')">Frente animado</button><button class="f-btn f-btn-blue" type="button" onclick="showDexAnimatedSprite('${spriteBack}','${spriteBackStatic}')">Atrás animado</button></div><button class="f-btn f-btn-gold" type="button" onclick="downloadDexSprite('${spriteFront}','pokemon-${id}-${shinyMode?'shiny-':''}frente-animado.gif','${spriteFrontStatic}')">⬇ Descargar frente animado (GIF)</button><button class="f-btn" type="button" onclick="downloadDexSprite('${spriteBack}','pokemon-${id}-${shinyMode?'shiny-':''}atras-animado.gif','${spriteBackStatic}')">⬇ Descargar atrás animado (GIF)</button></div>
       <div style="flex:1;min-width:210px;">
         <div style="font-size:17px;font-weight:900;">${data.nameEs} <small style="color:#64748b;">(${getOnomatopeyaLatino(id)})</small></div>
         <div style="font-size:12px;font-weight:800;margin:4px 0;">Tipos: ${typesList} | Altura: ${data.heightM} m | Peso: ${data.weightKg} kg</div>
@@ -5433,9 +5510,9 @@ async function openPokedexDetail(id) {
     </div>
   `;
 
-  const dexMainImage = body.querySelector('img');
+  const dexMainImage = body.querySelector('#dex-front-preview');
   if (dexMainImage) pfOfflineAssetUrl(data.sprite).then(async cachedUrl => {
-    if (!cachedUrl) cachedUrl = await pfOfflineAssetUrl(getStaticPokeUrl(id, false));
+    if (!cachedUrl && !shinyMode) cachedUrl = await pfOfflineAssetUrl(getStaticPokeUrl(id, false));
     if (cachedUrl && dexMainImage.isConnected) dexMainImage.src = cachedUrl;
   }).catch(() => {});
 
@@ -6877,9 +6954,10 @@ canvas.addEventListener('touchstart', e => {
 }, { passive: true });
 canvas.addEventListener('touchmove', e => {
   if (draggingBuildingKey && e.touches.length === 1) {
+    e.preventDefault();
     moveBuildingDrag(e.touches[0].clientX, e.touches[0].clientY);
   }
-}, { passive: true });
+}, { passive: false });
 canvas.addEventListener('touchend', () => endBuildingDrag());
 
 canvas.addEventListener('click', e => {
@@ -7020,11 +7098,13 @@ function checkBridgeWalkable(x, y) {
     for (const b of state.islands) {
       if (!b.unlocked) continue;
       if (Math.abs(a.gx - b.gx) + Math.abs(a.gy - b.gy) === 1) {
-        const minX = Math.min(a.gx, b.gx) * STEP - 28;
-        const maxX = Math.max(a.gx, b.gx) * STEP + 28;
-        const minY = Math.min(a.gy, b.gy) * STEP - 28;
-        const maxY = Math.max(a.gy, b.gy) * STEP + 28;
-        if (x >= minX && x <= maxX && y >= minY && y <= maxY) return true;
+        const ax=a.gx*STEP, ay=a.gy*STEP, bx=b.gx*STEP, by=b.gy*STEP;
+        const halfWidth=ISLAND_SIZE*0.35;
+        if (a.gx !== b.gx) {
+          if (x >= Math.min(ax,bx)-10 && x <= Math.max(ax,bx)+10 && Math.abs(y-ay)<=halfWidth) return true;
+        } else {
+          if (y >= Math.min(ay,by)-10 && y <= Math.max(ay,by)+10 && Math.abs(x-ax)<=halfWidth) return true;
+        }
       }
     }
   }
@@ -7338,8 +7418,14 @@ function render() {
         ctx.fillStyle = '#b07d48';
         ctx.strokeStyle = '#14181f';
         ctx.lineWidth = 4;
-        ctx.fillRect(Math.min(x1, x2) - 42, Math.min(y1, y2) - 42, Math.abs(x2 - x1) + 84, Math.abs(y2 - y1) + 84);
-        ctx.strokeRect(Math.min(x1, x2) - 42, Math.min(y1, y2) - 42, Math.abs(x2 - x1) + 84, Math.abs(y2 - y1) + 84);
+        const bridgeSpan = ISLAND_SIZE * 0.70;
+        const bx = Math.min(x1, x2), by = Math.min(y1, y2);
+        const bw = Math.abs(x2 - x1), bh = Math.abs(y2 - y1);
+        const bridgeRect = bw > 0
+          ? {x: bx - 8, y: y1 - bridgeSpan/2, w: bw + 16, h: bridgeSpan}
+          : {x: x1 - bridgeSpan/2, y: by - 8, w: bridgeSpan, h: bh + 16};
+        ctx.fillRect(bridgeRect.x, bridgeRect.y, bridgeRect.w, bridgeRect.h);
+        ctx.strokeRect(bridgeRect.x, bridgeRect.y, bridgeRect.w, bridgeRect.h);
       }
     }
   }
@@ -8840,178 +8926,7 @@ requestAnimationFrame(gameLoop);
 
 
 <!-- POKEFORAGER AUDIO MANAGER - módulo independiente -->
-<style>
-#pfa-open{position:fixed;right:12px;bottom:12px;z-index:99990;border:2px solid #e8c45b;border-radius:12px;background:#172536;color:#fff;padding:10px 13px;font-weight:800;box-shadow:0 4px 16px #0008}
-#pfa-panel{position:fixed;inset:auto 10px 62px 10px;max-height:78vh;overflow:auto;z-index:99991;background:#111d2b;color:#f4f6fa;border:2px solid #e8c45b;border-radius:15px;padding:14px;box-shadow:0 8px 30px #000b;font:14px system-ui;display:none}
-#pfa-panel h2{margin:0 0 10px;font-size:19px}#pfa-panel h3{margin:14px 0 6px;font-size:14px;color:#f2d477}
-#pfa-panel button,#pfa-panel select,#pfa-panel input{font:inherit;border-radius:8px;padding:8px;border:1px solid #718096}
-#pfa-panel button{background:#263d55;color:#fff;margin:3px}
-#pfa-panel select{background:#fff;color:#17202b;max-width:100%}
-#pfa-panel input[type=range]{width:100%;padding:0}
-.pfa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.pfa-box{background:#1c2b3d;border-radius:10px;padding:9px}
-.pfa-muted{font-size:12px;color:#b9c5d3}.pfa-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-#pfa-status{padding:8px;background:#263d55;border-radius:8px;margin-top:8px;overflow-wrap:anywhere}
-@media(min-width:700px){#pfa-panel{left:auto;width:420px;right:14px;bottom:68px}}
-</style>
-<button id="pfa-open" type="button">♫ Audio</button>
-<section id="pfa-panel" aria-label="Administrador de audio">
-  <div class="pfa-row" style="justify-content:space-between"><h2>Administrador de audio</h2><button id="pfa-close">Cerrar ✕</button></div>
-  <div class="pfa-muted">Módulo independiente · música, efectos y onomatopeyas</div>
-  <h3>Volúmenes</h3>
-  <div class="pfa-grid">
-    <div class="pfa-box">General <b id="pfa-master-v">80%</b><input id="pfa-master" type="range" min="0" max="100" value="80"></div>
-    <div class="pfa-box">Música <b id="pfa-music-v">65%</b><input id="pfa-music" type="range" min="0" max="100" value="65"></div>
-    <div class="pfa-box">Efectos <b id="pfa-fx-v">85%</b><input id="pfa-fx" type="range" min="0" max="100" value="85"></div>
-    <div class="pfa-box">Onomatopeyas <b id="pfa-ono-v">90%</b><input id="pfa-ono" type="range" min="0" max="100" value="90"></div>
-  </div>
-  <h3>Música por evento</h3>
-  <div class="pfa-row"><select id="pfa-context">
-    <option value="music/islands/island-01">Isla 1</option><option value="music/islands/island-02">Isla 2</option>
-    <option value="music/battles/wild">Batalla salvaje</option><option value="music/battles/rare">Pokémon raro</option>
-    <option value="music/battles/legendary">Pokémon legendario</option><option value="music/battles/trainers">Entrenadores</option>
-    <option value="music/battles/gyms">Gimnasios</option><option value="music/events/rocket">Equipo Rocket</option>
-    <option value="music/events/fishing">Pesca</option><option value="music/events/other">Otros eventos</option>
-    <option value="music/menus/characters">Selección de personajes</option><option value="music/menus/title">Menú principal</option>
-  </select></div>
-  <div class="pfa-row"><button id="pfa-play">▶ Reproducir playlist</button><button id="pfa-pause">Ⅱ Pausar</button><button id="pfa-next">Siguiente ▶|</button><button id="pfa-stop">■ Detener</button></div>
-  <div id="pfa-track" class="pfa-muted">Sin pista cargada</div>
-  <h3>Probar efectos</h3>
-  <div class="pfa-row"><select id="pfa-fxcat">
-    <option value="effects/ui">Interfaz</option><option value="effects/battle">Batalla</option>
-    <option value="effects/capture">Captura</option><option value="effects/buildings">Construcciones</option>
-    <option value="effects/events">Eventos</option><option value="effects/environment">Ambiente</option>
-    <option value="effects/trainer">Entrenadores</option><option value="effects/pokemon">Pokémon</option>
-  </select><button id="pfa-testfx">Probar efecto</button></div>
-  <h3>Probar onomatopeyas</h3>
-  <div class="pfa-row"><select id="pfa-onocat">
-    <option value="onomatopoeias/attacks">Ataques</option><option value="onomatopoeias/reactions">Reacciones</option>
-    <option value="onomatopoeias/characters">Personajes</option><option value="onomatopoeias/pokemon/025-pikachu">Pikachu</option>
-  </select><button id="pfa-testono">Probar sonido</button></div>
-  <div id="pfa-status">Listo. Elegí una categoría para reproducir su lista.</div>
-  <p class="pfa-muted">Los audios se agregan en /audio. Cada carpeta tiene un JSON que enumera sus archivos. El navegador no puede descubrir MP3 automáticamente sin un manifiesto.</p>
-</section>
-<script>
-(function(){
-'use strict';
-const ROOT='audio/';
-const $=id=>document.getElementById(id);
-const manager={master:.8,music:.65,fx:.85,ono:.9,context:'music/islands/island-01',musicAudio:new Audio(),musicList:[],musicIndex:0,token:0};
-manager.musicAudio.preload='auto';
-const status=t=>{$('pfa-status').textContent=t;};
-function vol(){manager.musicAudio.volume=manager.master*manager.music;}
-function fileUrl(folder,file){return ROOT+folder.replace(/^\/|\/$/g,'')+'/'+file.split('/').map(encodeURIComponent).join('/');}
-async function readList(folder,key){
-  const url=ROOT+folder+'/playlist.json';
-  const res=await fetch(url,{cache:'no-store'});
-  if(!res.ok) throw Error('No se encontró '+url);
-  const data=await res.json();
-  return (data[key]||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
-}
-async function loadMusic(folder,autoplay=true){
-  const token=++manager.token; manager.context=folder;
-  manager.musicAudio.pause(); manager.musicList=[]; manager.musicIndex=0;
-  try{
-    const res=await fetch(ROOT+folder+'/playlist.json',{cache:'no-store'});
-    if(!res.ok) throw Error('No se encontró el manifiesto: '+folder);
-    const data=await res.json();
-    const tracks=(data.tracks||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
-    if(token!==manager.token)return;
-    if(!tracks.length){$('pfa-track').textContent='Playlist vacía: '+folder;status('Agregá nombres de archivos en '+folder+'/playlist.json');return;}
-    manager.musicList=tracks;manager.musicIndex=0;
-    $('pfa-track').textContent=tracks.length+' pistas · '+folder;
-    if(autoplay) await playTrack();
-  }catch(e){if(token===manager.token)status(e.message);}
-}
-async function playTrack(){
-  if(!manager.musicList.length)return;
-  const attempts=manager.musicList.length;
-  for(let n=0;n<attempts;n++){
-    const name=manager.musicList[manager.musicIndex];
-    manager.musicAudio.src=fileUrl(manager.context,name);vol();
-    try{await manager.musicAudio.play();$('pfa-track').textContent='♫ '+name+' ('+(manager.musicIndex+1)+'/'+manager.musicList.length+')';status('Reproduciendo '+name);return;}
-    catch(e){manager.musicIndex=(manager.musicIndex+1)%manager.musicList.length;}
-  }
-  status('No se pudo reproducir ninguna pista. Revisá nombres y formatos en playlist.json.');
-}
-function next(){if(!manager.musicList.length)return;manager.musicIndex=(manager.musicIndex+1)%manager.musicList.length;playTrack();}
-manager.musicAudio.addEventListener('ended',next);
-manager.musicAudio.addEventListener('error',()=>{if(manager.musicList.length)next();});
-async function playSound(folder,kind){
-  try{
-    const res=await fetch(ROOT+folder+'/sounds.json',{cache:'no-store'});
-    if(!res.ok)throw Error('No se encontró '+folder+'/sounds.json');
-    const data=await res.json();
-    const sounds=(data.sounds||[]).map(x=>typeof x==='string'?x:(x.file||x.src)).filter(Boolean);
-    if(!sounds.length){status('No hay sonidos cargados en '+folder);return;}
-    const sound=sounds[Math.floor(Math.random()*sounds.length)];
-    const a=new Audio(fileUrl(folder,sound));
-    const gain=manager.master*(kind==='ono'?manager.ono:manager.fx);
-    a.volume=gain;
-    await a.play();status('Probando '+sound);
-  }catch(e){status(e.message);}
-}
-$('pfa-open').onclick=()=>$('pfa-panel').style.display='block';
-$('pfa-close').onclick=()=>$('pfa-panel').style.display='none';
-$('pfa-context').onchange=e=>loadMusic(e.target.value,true);
-$('pfa-play').onclick=()=>manager.musicList.length?manager.musicAudio.play().catch(()=>{}):loadMusic($('pfa-context').value,true);
-$('pfa-pause').onclick=()=>manager.musicAudio.pause();
-$('pfa-next').onclick=next;
-$('pfa-stop').onclick=()=>{manager.musicAudio.pause();manager.musicAudio.currentTime=0;status('Música detenida');};
-$('pfa-testfx').onclick=()=>playSound($('pfa-fxcat').value,'fx');
-$('pfa-testono').onclick=()=>playSound($('pfa-onocat').value,'ono');
-[['master','master-v'],['music','music-v'],['fx','fx-v'],['ono','ono-v']].forEach(([key,label])=>{
-  $('pfa-'+key).oninput=e=>{manager[key]=Number(e.target.value)/100;$('pfa-'+label).textContent=e.target.value+'%';vol();};
-});
-window.PokeForagerAudio={
-  setContext:(folder)=>{if(typeof folder==='string'&&folder.startsWith('music/')){$('pfa-context').value=folder;loadMusic(folder,true);}},
-  playEffect:(folder)=>playSound(folder,'fx'),
-  playOnomatopoeia:(folder)=>playSound(folder,'ono'),
-  stop:()=>{manager.musicAudio.pause();manager.musicAudio.currentTime=0;},
-  getContext:()=>manager.context
-};
-})();
-</script>
-<!-- FIN POKEFORAGER AUDIO MANAGER -->
 
-
-<script>
-/* POKÉFORAGER · DESAFÍOS DE MAESTROS Y COMBATES POR EQUIPOS */
-(function(){
-  Object.assign(KANTO_NAMES_ES,{202:'Wobbuffet',269:'Dustox',331:'Cacnea',336:'Seviper',358:'Chimecho',455:'Carnivine',469:'Yanmega',686:'Inkay',747:'Mareanie',778:'Mimikyu'});
-  const masters=[
-    {key:'gary',name:'Gary Oak',ids:[133,59,103,130,112,149],level:18},
-    {key:'misty',name:'Misty',ids:[120,54,118,116,121,130],level:16},
-    {key:'brock',name:'Brock',ids:[74,95,27,111,138,141],level:14},
-    {key:'jessie',name:'Jessie · Equipo Rocket',ids:[23,108,202,269,336,469,778],level:14,rocket:true},
-    {key:'james',name:'James · Equipo Rocket',ids:[109,71,331,358,455,686,747],level:14,rocket:true}
-  ];
-  window.openPokemonMasters=function(){
-    const modal=document.getElementById('generic-modal'),title=document.getElementById('modal-title'),body=document.getElementById('modal-content');
-    if(!modal||!body)return; modal.style.display='flex'; body.innerHTML=''; title.textContent='🏆 Maestros Pokémon que visitan las islas';
-    const intro=document.createElement('p');intro.style.cssText='margin:0;font-size:12px;font-weight:800';intro.textContent='Elegí un maestro para iniciar un desafío. En los combates normales el rival usa 3 Pokémon; Jessie y James usan 2 Pokémon de su equipo de la serie.';body.appendChild(intro);
-    masters.forEach(m=>{const card=document.createElement('div');card.className='forager-box';card.style.cssText='padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';const info=document.createElement('div');info.innerHTML=`<b>${m.rocket?'🚀':'🧢'} ${m.name}</b><div style="font-size:11px;font-weight:700">${m.rocket?'Equipo Rocket · 2 Pokémon':'Maestro Pokémon · 3 Pokémon'} · Nv.${m.level}</div>`;const btn=document.createElement('button');btn.className='f-btn f-btn-gold';btn.textContent='⚔️ Retar';btn.onclick=()=>{if((state.team||[]).filter(p=>p.hp>0).length<(m.rocket?2:3)){toast(`Necesitás ${m.rocket?2:3} Pokémon sanos para este desafío.`);return;}const count=m.rocket?2:3;const roster=Array.from({length:count},(_,i)=>{const id=m.ids[i];return{id,level:m.level,hp:45+m.level*7,maxHp:45+m.level*7};});const first=roster[0];const wild={uid:'master_'+m.key+'_'+Date.now(),id:first.id,gx:Math.round(state.player.x/STEP),gy:Math.round(state.player.y/STEP),x:state.player.x,y:state.player.y,level:first.level,hp:first.hp,maxHp:first.maxHp,isTrainerBattle:true,isMasterChallenge:true,isRocketChallenge:!!m.rocket,trainerName:m.name,enemyRoster:roster,enemyIndex:0};modal.style.display='none';startCombat(wild);};card.append(info,btn);body.appendChild(card);});
-  };
-  const oldPicker=window.showCombatTeamPicker;
-  if(typeof oldPicker==='function') window.showCombatTeamPicker=function(wild){return oldPicker.apply(this,arguments);};
-  const oldStart=window.startCombat;
-  if(typeof oldStart==='function') window.startCombat=function(wild){const r=oldStart.apply(this,arguments);if(activeCombat&&wild&&Array.isArray(wild.enemyRoster)){activeCombat.enemyRoster=wild.enemyRoster;activeCombat.enemyIndex=wild.enemyIndex||0;}return r;};
-  const oldDefeat=window.handleWildDefeated;
-  if(typeof oldDefeat==='function') window.handleWildDefeated=function(wild){
-    const roster=activeCombat&&activeCombat.enemyRoster;
-    if(roster&&activeCombat.enemyIndex<roster.length-1){
-      activeCombat.turnBusy=true;activeCombat.defeatedCatchable=false;
-      const nextIndex=activeCombat.enemyIndex+1,next=roster[nextIndex];
-      document.getElementById('combat-msg').textContent=`¡${KANTO_NAMES_ES[wild.id]} cayó! ${activeCombat.wild.trainerName} envía a ${KANTO_NAMES_ES[next.id]}.`;
-      setTimeout(()=>{if(!activeCombat)return;activeCombat.enemyIndex=nextIndex;const base=activeCombat.wild;Object.assign(base,{id:next.id,level:next.level,hp:next.hp,maxHp:next.maxHp});activeCombat.turnBusy=false;activeCombat.submenu='moves';const img=document.getElementById('enemy-sprite');if(img){img.src=getAnimatedPokeUrl(next.id,false);img.style.filter='';}updateCombatUI();},850);
-      return;
-    }
-    const result=oldDefeat.apply(this,arguments);
-    if(wild?.isTeamRocketEvent) setTimeout(()=>{if(typeof completeTeamRocketDefeat==='function')completeTeamRocketDefeat();},1500);
-    return result;
-  };
-})();
-</script>
 
 </body>
 </html>
