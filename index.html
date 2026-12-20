@@ -7695,8 +7695,13 @@ function render() {
 
   // Entrenadores conectados: presencia remota dibujada en el mismo mundo y cámara.
   if (window.PF && window.PF.remotePlayers) {
+    // El mundo geográfico es común, pero cada jugador conserva su propia partida.
+    // Solo dibujamos entrenadores que estén en la misma isla que el jugador local.
+    const localIslandKey = typeof window.PF.currentIslandKey === 'function'
+      ? window.PF.currentIslandKey() : null;
     for (const other of window.PF.remotePlayers.values()) {
       if (!other || !Number.isFinite(Number(other.x)) || !Number.isFinite(Number(other.y))) continue;
+      if (localIslandKey && other.island && other.island !== localIslandKey) continue;
       if (Math.hypot(Number(other.x)-state.player.x, Number(other.y)-state.player.y) > 950) continue;
       ctx.save();
       ctx.globalAlpha = 0.43;
@@ -9171,7 +9176,13 @@ requestAnimationFrame(gameLoop);
   window.addEventListener('online',()=>{if(session&&!cloudConflict){say('Conexión recuperada. Sincronizando partida…');cloudSaveNow().catch(e=>say('No se pudo sincronizar: '+e.message,true))}});
   try{const c=getClient();if(c){const {data}=await c.auth.getSession();session=data.session;if(session){await cloudLoadOrMigrate();}}}catch(e){console.warn('PF cloud init:',e)}
  }
- window.PF={open,close(){ $('pf-account-overlay').style.display='none'},remotePlayers};
+ window.PF={
+  open,
+  close(){ $('pf-account-overlay').style.display='none'},
+  remotePlayers,
+  // Identificador estable de la isla ocupada para filtrar la presencia remota.
+  currentIslandKey(){ return nearestIslandKey(Number(state.player.x)||0, Number(state.player.y)||0); }
+ };
  init();
 })();
 </script>

@@ -11,7 +11,9 @@ Paquete listo para publicar el frontend en GitHub Pages y desplegar el backend e
 - Guardado automático tras las acciones que ya llaman a `saveGame`, con debounce, además de respaldo cada 15 segundos y al ocultar la pestaña.
 - Si se pierde Internet, el juego conserva el guardado local y marca la sincronización pendiente. Al volver la conexión intenta sincronizar.
 - Control de revisión en la base de datos para no sobrescribir silenciosamente una partida más nueva abierta en otro dispositivo. Si hay conflicto, el perfil permite elegir entre cargar la nube o conservar/subir la partida local.
-- Presencia en tiempo real: muestra a otros entrenadores conectados en el mapa con transparencia y su nombre.
+- Mundo geográfico compartido: los jugadores conectados se ven cuando están en la misma isla; se filtran las presencias de otras islas y se dibujan semitransparentes con su nombre.
+- Las posiciones son temporales mediante Supabase Realtime Presence: no se guardan como progreso permanente y desaparecen al desconectarse.
+- Cada cuenta mantiene su propio guardado: Pokémon, dinero, inventario, edificios, misiones y desbloqueos no se comparten ni se modifican entre jugadores.
 - PIN almacenado como hash PBKDF2-SHA256 (310.000 iteraciones), nunca en el navegador.
 - Bloqueo temporal tras 5 intentos fallidos en 10 minutos.
 - Migraciones SQL y despliegue automático del backend mediante GitHub Actions.
@@ -104,7 +106,7 @@ No borres el guardado local hasta verificar que la partida aparece correctamente
 - El PIN de cuatro cifras solo tiene 10.000 combinaciones. El hash lento y el bloqueo de intentos dificultan ataques, pero no convierten un PIN corto en una contraseña fuerte. No reutilices una clave importante.
 - El usuario se normaliza a minúsculas y admite letras ASCII, números y guion bajo, entre 3 y 18 caracteres.
 - No hay recuperación automática de PIN olvidado porque el registro no pide correo. La recuperación deberá hacerla el administrador del proyecto; no existe un botón de recuperación inseguro.
-- Los jugadores que se ven en el mapa son una presencia visual en tiempo real. Todavía no comparten combates, capturas, inventario, economía ni construcciones. Para intercambios, PvP y recompensas competitivas hace falta lógica autoritativa de servidor.
+- Los jugadores que se ven en el mapa son una presencia visual en tiempo real y solo aparecen si están en la misma isla. El mapa usa las coordenadas locales de cada partida; los datos de progreso siguen siendo individuales. Todavía no comparten combates, capturas, inventario, economía ni construcciones. Para intercambios, PvP, recursos compartidos o recompensas competitivas hace falta lógica autoritativa de servidor.
 - GitHub Pages y Supabase deben estar disponibles; si el backend está caído, el guardado local del juego sigue funcionando y la nube se sincroniza cuando vuelve la conexión.
 
 ## 7. Archivos principales
