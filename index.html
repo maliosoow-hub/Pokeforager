@@ -1114,6 +1114,7 @@
     <button class="menu-icon-item" onclick="openModal('craft')" title="Mesa Bonguri">🔨<span class="m-lbl">Craftear</span></button>
     <button class="menu-icon-item" onclick="openModal('islands')" title="Islas de Kanto">🗺️<span class="m-lbl">Islas</span></button>
     <button class="menu-icon-item" onclick="openModal('dungeon')" title="Dungeons Legendarios">🏰<span class="m-lbl">Dungeons</span></button>
+    <button class="menu-icon-item" onclick="openPokemonMasters()" title="Retar maestros Pokémon">🏆<span class="m-lbl">Maestros</span></button>
 
     <div class="menu-section-label">⚙️ Reglas y comportamiento</div>
     <button class="menu-icon-item" onclick="openGameplaySettings()" title="Configurar economía, NPC, comercio, progresión y combates">⚙️<span class="m-lbl">Config. juego</span></button>
@@ -2187,7 +2188,7 @@ const GAMEPLAY_CONFIG_DEFAULTS = {
     nurseryOre: 4, nurseryBerry: 6, nurseryMoney: 120,
     meowthOre: 4, meowthApricorn: 6, meowthMoney: 90
   },
-  world: { islandSize: 460, islandGap: 42, wildPokemonPerIsland: 1, resourceDensity: 1, pokemonSameSizeAsPlayer: false, rocketAlertEnabled: false, rivalTrainersEnabled: true, rivalTrainerCaptureEnabled: true, wildSocialEnabled: true },
+  world: { islandSize: 460, islandGap: 105, wildPokemonPerIsland: 1, resourceDensity: 1, pokemonSameSizeAsPlayer: false, rocketAlertEnabled: false, rivalTrainersEnabled: true, rivalTrainerCaptureEnabled: true, wildSocialEnabled: true },
   npc: { interactionFrequency: 1, dialogueEnabled: true, patrolFrequency: 1 },
   commerce: { buyPriceMultiplier: 1.5, sellPriceMultiplier: 0.5, marketEnabled: true, scamsEnabled: false }
 };
@@ -2216,6 +2217,8 @@ function loadGameplayConfig() {
   try {
     const raw=localStorage.getItem('pokeforager_gameplay_config_v1');
     if(raw) mergeGameplayConfig(JSON.parse(raw));
+    // Migración de partidas existentes: aplicar puentes más anchos también a guardados anteriores.
+    if (Number(GAMEPLAY_CONFIG.world.islandGap) < 105) { GAMEPLAY_CONFIG.world.islandGap = 105; applyWorldDimensions(); saveGameplayConfig(); }
   } catch(e) { console.warn('No se pudo cargar la configuración',e); }
 }
 function applyWorldDimensions() {
@@ -2289,7 +2292,7 @@ function getCurrentIslandLevelCap(wild) {
 }
 
 function isPokemonAllowedOnIsland(pokemon, wild) {
-  return !!pokemon && (Number(pokemon.level) || 1) <= getCurrentIslandLevelCap(wild);
+  return !!pokemon && (!!wild?.isMasterChallenge || (Number(pokemon.level) || 1) <= getCurrentIslandLevelCap(wild));
 }
 function canLevelUpPokemon(pet) {
   const cap = getUnlockedIslandLevelCap();
@@ -3121,10 +3124,13 @@ async function spawnWildOnIsland(island) {
     : 5;
 
   // Nivelado progresivo estilo Pokémon Blanco y Negro 2 (escenario + promedio del equipo)
+  const gymTarget = getGymRequirement(island).level;
   const baseZoneLvl = 3 + dist * 4 + (island.tier - 1) * 3;
-  const balancedCenter = Math.round(baseZoneLvl * 0.55 + avgTeamLvl * 0.55);
-  const minLvl = Math.max(2, balancedCenter - 2);
-  const maxLvl = balancedCenter + 2;
+  const balancedCenter = Math.round(baseZoneLvl * 0.35 + avgTeamLvl * 0.35 + gymTarget * 0.30);
+  // La fauna de cada isla acompaña el progreso: ofrece rivales cercanos al requisito
+  // del gimnasio, sin regalar Pokémon por encima del nivel solicitado.
+  const minLvl = Math.max(2, Math.min(gymTarget, balancedCenter - 2, gymTarget - 5));
+  const maxLvl = Math.max(minLvl, gymTarget - 1);
   let level = Math.floor(Math.random() * (maxLvl - minLvl + 1)) + minLvl;
   const onInitial = island.gx === 0 && island.gy === 0;
   if (onInitial) level = Math.min(10, level);
@@ -3553,10 +3559,35 @@ function handleWorldClick(worldX, worldY, screenX, screenY) {
   initAudio();
   if (!state.started || activeCombat) return;
 
-  if (rivalEncounter.active && rivalEncounter.walkOnly && Math.hypot(worldX-rivalEncounter.x,worldY-rivalEncounter.y)<78) {
-    const rival=rivalEncounter; rival.active=false;
-    const trainerWild={uid:'trainer_'+Date.now(),id:rival.partnerId,gx:Math.floor(state.player.x/STEP),gy:Math.floor(state.player.y/STEP),x:rival.x,y:rival.y,level:rival.partnerLvl,hp:35+rival.partnerLvl*7,maxHp:35+rival.partnerLvl*7,isTrainerBattle:true,trainerName:rival.trainerName};
-    startCombat(trainerWild); document.getElementById('combat-msg').textContent=`¡${rival.trainerName} te desafía! ¡${KANTO_NAMES_ES[rival.partnerId]} al combate!`; return;
+  // Los entrenadores visitantes siempre pueden ser retados al tocarlos,
+  // tanto si están paseando como si están combatiendo Pokémon salvajes.
+  if (rivalEncounter.active && Math.hypot(worldX-rivalEncounter.x,worldY-rivalEncounter.y)<145) {
+    const rival = rivalEncounter;
+    const definition = RIVAL_TRAINER_ROSTER.find(t => t.charKey === rival.charKey);
+    if (!definition) { toast('No se pudo identificar al entrenador.'); return; }
+    const ids = [rival.partnerId, ...definition.pokes.filter(id => id !== rival.partnerId)];
+    while (ids.length < 3) ids.push(definition.pokes[ids.length % definition.pokes.length]);
+    const rosterIds = ids.slice(0, 3);
+    const rivalRoster = rosterIds.map(id => ({
+      id, level: Math.max(1, Number(rival.partnerLvl) || 5),
+      hp: 45 + Math.max(1, Number(rival.partnerLvl) || 5) * 7,
+      maxHp: 45 + Math.max(1, Number(rival.partnerLvl) || 5) * 7
+    }));
+    const trainerWild = {
+      uid: 'trainer_' + Date.now(), id: rivalRoster[0].id,
+      gx: Math.floor(state.player.x / STEP), gy: Math.floor(state.player.y / STEP),
+      x: rival.x, y: rival.y, level: rivalRoster[0].level,
+      hp: rivalRoster[0].hp, maxHp: rivalRoster[0].maxHp,
+      isTrainerBattle: true, isVisitingRival: true,
+      trainerName: rival.trainerName, enemyRoster: rivalRoster, enemyIndex: 0
+    };
+    rivalEncounter.active = false;
+    startCombat(trainerWild);
+    if (activeCombat) {
+      const msg = document.getElementById('combat-msg');
+      if (msg) msg.textContent = `¡${rival.trainerName} acepta tu desafío! Elegí tus 3 Pokémon.`;
+    }
+    return;
   }
 
   // Cierra cajones desplegables si el jugador toca el mapa
@@ -3600,9 +3631,9 @@ function handleWorldClick(worldX, worldY, screenX, screenY) {
       const gym=state.gyms.find(g=>g.gx===isl.gx&&g.gy===isl.gy) || {gx:isl.gx,gy:isl.gy,cleared:false};
       if (!state.gyms.includes(gym)) state.gyms.push(gym);
       const pool=POWER_TIERS[isl.tier]||POWER_TIERS[1];
-      const enemyId=pool[Math.floor(Math.random()*pool.length)];
-      const enemyLevel=required;
-      const gymWild={uid:'gym_'+isl.gx+'_'+isl.gy+'_'+Date.now(),id:enemyId,gx:isl.gx,gy:isl.gy,x:gx,y:gy,level:enemyLevel,hp:55+enemyLevel*7,maxHp:55+enemyLevel*7,isGymLeader:true,gymType:gymReq.type,gymIslandIndex:state.islands.indexOf(isl),trainerName:`Líder de ${isl.biome}`};
+      const gymRoster=Array.from({length:6},(_,n)=>{const id=pool[(n+Math.floor(Math.random()*pool.length))%pool.length];return {id,level:required,hp:55+required*7,maxHp:55+required*7};});
+      const enemyId=gymRoster[0].id, enemyLevel=required;
+      const gymWild={uid:'gym_'+isl.gx+'_'+isl.gy+'_'+Date.now(),id:enemyId,gx:isl.gx,gy:isl.gy,x:gx,y:gy,level:enemyLevel,hp:gymRoster[0].hp,maxHp:gymRoster[0].maxHp,isGymLeader:true,gymType:gymReq.type,gymIslandIndex:state.islands.indexOf(isl),trainerName:`Líder de ${isl.biome}`,enemyRoster:gymRoster,enemyIndex:0};
       startCombat(gymWild); document.getElementById('combat-msg').textContent=`🏅 ¡Desafío de gimnasio! ${gymWild.trainerName} te reta.`; return;
     }
   }
@@ -3879,10 +3910,10 @@ function showCombatTeamPicker(wild) {
   const req = isGym ? getGymRequirement(isl || {tier:1}) : null;
   const islandCap = getCurrentIslandLevelCap(wild);
   const allCandidates = (state.team || []);
-  const candidates = allCandidates.filter(p => isPokemonAllowedOnIsland(p, wild));
+  const candidates = allCandidates.filter(p => wild.isMasterChallenge ? p.hp > 0 : isPokemonAllowedOnIsland(p, wild));
   // Los Pokémon que superan el límite de la isla siguen en la colección,
   // pero no pueden seleccionarse para combatir hasta llegar a una isla superior.
-  const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : 2);
+  const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : (wild.isRocketChallenge ? 2 : 3));
   if (candidates.length < count || count < 1) {
     toast(isGym ? `Necesitás 6 Pokémon permitidos (máximo Nv.${islandCap}) para retar al gimnasio.` : (candidates.length === 0 ? `No tenés Pokémon habilitados para esta isla. Límite: Nv.${islandCap}.` : (isWildBattle ? 'Necesitás al menos un Pokémon para combatir.' : 'Necesitás al menos 2 Pokémon habilitados para este desafío.')));
     return;
@@ -3892,9 +3923,9 @@ function showCombatTeamPicker(wild) {
   const panel=document.createElement('div'); panel.style.cssText='width:min(520px,100%);max-height:90vh;overflow:auto;background:#fff8df;border:4px solid #171717;border-radius:18px;padding:14px;box-shadow:0 8px 0 #171717;';
   const selected=new Set();
   const heading=document.createElement('div'); heading.style.cssText='font-size:19px;font-weight:1000;text-align:center;margin-bottom:6px';
-  heading.textContent=isGym?'🏟️ Elegí tu equipo para el gimnasio':(isWildBattle?'⚔️ Elegí tu Pokémon para combatir':'⚔️ Elegí 2 Pokémon para combatir'); panel.appendChild(heading);
+  heading.textContent=isGym?'🏟️ Elegí 6 Pokémon para el gimnasio':(isWildBattle?'⚔️ Elegí tu equipo para combatir':(wild.isRocketChallenge?'🚀 Elegí 2 Pokémon contra el Equipo Rocket':'🧢 Elegí 3 Pokémon para el desafío')); panel.appendChild(heading);
   const info=document.createElement('div'); info.style.cssText='font-size:13px;font-weight:800;text-align:center;margin-bottom:10px';
-  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, sin superar Nv.${islandCap}, con al menos ${req.count} de tipo ${req.type}. Esos seis serán los únicos que podrán luchar.`:`En esta isla podés usar Pokémon hasta Nv.${islandCap}. Los de nivel superior quedan guardados hasta llegar a otra isla.`;
+  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, con al menos ${req.count} de tipo ${req.type}. El líder usará 6 Pokémon.`:(isWildBattle?`En esta isla podés usar Pokémon hasta Nv.${islandCap}.`:(wild.isRocketChallenge?'El Equipo Rocket usará 2 Pokémon.':'El entrenador usará 3 Pokémon.'));
   panel.appendChild(info);
   const counter=document.createElement('div'); counter.style.cssText='text-align:center;font-weight:900;margin:8px'; panel.appendChild(counter);
   const grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px';
@@ -5080,7 +5111,7 @@ function openModal(type) {
 
   if (type === 'pokedex') {
     const ownedIds = [...new Set((state.team || []).map(p => p.id))].sort((a, b) => a - b);
-    const mode = window.__dexFilterMode === 'evolutions' ? 'evolutions' : 'owned';
+    const mode = ['evolutions','shiny'].includes(window.__dexFilterMode) ? window.__dexFilterMode : 'owned';
     title.textContent = `📖 Mi Pokédex (${ownedIds.length}/151 Capturados)`;
 
     const filterBar = document.createElement('div');
@@ -5091,14 +5122,28 @@ function openModal(type) {
     btnOwned.textContent = `🐾 Mis Pokémon (${ownedIds.length})`;
     btnOwned.onclick = () => { window.__dexFilterMode = 'owned'; openModal('pokedex'); };
 
+    const btnShiny = document.createElement('button');
+    const shinyMons = (state.team || []).filter(p => p.isShiny);
+    btnShiny.className = mode === 'shiny' ? 'f-btn f-btn-gold' : 'f-btn';
+    btnShiny.textContent = `✨ Shiny capturados (${shinyMons.length})`;
+    btnShiny.onclick = () => { window.__dexFilterMode = 'shiny'; openModal('pokedex'); };
+
     const btnEvo = document.createElement('button');
     btnEvo.className = mode === 'evolutions' ? 'f-btn f-btn-blue' : 'f-btn';
     btnEvo.textContent = '🧬 Evoluciones de mis Pokémon';
     btnEvo.onclick = () => { window.__dexFilterMode = 'evolutions'; openModal('pokedex'); };
 
     filterBar.appendChild(btnOwned);
+    filterBar.appendChild(btnShiny);
     filterBar.appendChild(btnEvo);
     body.appendChild(filterBar);
+
+    if (mode === 'shiny') {
+      const shinyGrid=document.createElement('div'); shinyGrid.className='grid-list'; shinyGrid.style.gridTemplateColumns='repeat(auto-fill,minmax(105px,1fr))';
+      if(!shinyMons.length){const empty=document.createElement('div');empty.className='forager-box';empty.style.padding='14px';empty.textContent='Todavía no capturaste Pokémon shiny. Los que captures aparecerán aquí.';shinyGrid.appendChild(empty);}
+      shinyMons.forEach(p=>{const card=document.createElement('div');card.className='item-card';card.style.cssText='padding:8px;background:#fef3c7;text-align:center;';card.innerHTML=`<div style="font-size:10px;font-weight:900;color:#a16207">✨ SHINY · Nv.${p.level}</div><img src="${getAnimatedPokeUrl(p.id,false)}" onerror="this.onerror=null;this.src='${getStaticPokeUrl(p.id,false)}'" style="width:58px;height:58px;image-rendering:pixelated;filter:hue-rotate(155deg) saturate(1.45) drop-shadow(0 0 5px #facc15)"><div style="font-size:11px;font-weight:900">${KANTO_NAMES_ES[p.id]}</div>`;shinyGrid.appendChild(card);});
+      body.appendChild(shinyGrid); return;
+    }
 
     if (mode === 'evolutions') {
       const discoveredSet = new Set([...state.pokedex, ...ownedIds]);
@@ -5932,8 +5977,12 @@ function startTeamRocketBattle() {
     isBoss: false,
     isTeamRocket: true,
     lunge: 0,
-    phase: 0
+    phase: 0,
+    isTeamRocket: false, isTrainerBattle: true, isRocketChallenge: true, isTeamRocketEvent: true,
+    trainerName: 'Jessie y James',
+    enemyRoster: (()=>{const jessie=[23,108,202,269,336,469,778],james=[109,110,71,331,358,455,686,747];const pick=a=>a[Math.floor(Math.random()*a.length)];return [pick(jessie),pick(james)].map(id=>({id,level:teamRocketEvent.rocketPokeLvl,hp:32+teamRocketEvent.rocketPokeLvl*6,maxHp:32+teamRocketEvent.rocketPokeLvl*6}));})(), enemyIndex:0
   };
+  rocketWild.id=rocketWild.enemyRoster[0].id; rocketWild.hp=rocketWild.enemyRoster[0].hp; rocketWild.maxHp=rocketWild.enemyRoster[0].maxHp;
   startCombat(rocketWild);
 }
 
@@ -7289,8 +7338,8 @@ function render() {
         ctx.fillStyle = '#b07d48';
         ctx.strokeStyle = '#14181f';
         ctx.lineWidth = 4;
-        ctx.fillRect(Math.min(x1, x2) - 24, Math.min(y1, y2) - 24, Math.abs(x2 - x1) + 48, Math.abs(y2 - y1) + 48);
-        ctx.strokeRect(Math.min(x1, x2) - 24, Math.min(y1, y2) - 24, Math.abs(x2 - x1) + 48, Math.abs(y2 - y1) + 48);
+        ctx.fillRect(Math.min(x1, x2) - 42, Math.min(y1, y2) - 42, Math.abs(x2 - x1) + 84, Math.abs(y2 - y1) + 84);
+        ctx.strokeRect(Math.min(x1, x2) - 42, Math.min(y1, y2) - 42, Math.abs(x2 - x1) + 84, Math.abs(y2 - y1) + 84);
       }
     }
   }
@@ -8924,6 +8973,45 @@ window.PokeForagerAudio={
 })();
 </script>
 <!-- FIN POKEFORAGER AUDIO MANAGER -->
+
+
+<script>
+/* POKÉFORAGER · DESAFÍOS DE MAESTROS Y COMBATES POR EQUIPOS */
+(function(){
+  Object.assign(KANTO_NAMES_ES,{202:'Wobbuffet',269:'Dustox',331:'Cacnea',336:'Seviper',358:'Chimecho',455:'Carnivine',469:'Yanmega',686:'Inkay',747:'Mareanie',778:'Mimikyu'});
+  const masters=[
+    {key:'gary',name:'Gary Oak',ids:[133,59,103,130,112,149],level:18},
+    {key:'misty',name:'Misty',ids:[120,54,118,116,121,130],level:16},
+    {key:'brock',name:'Brock',ids:[74,95,27,111,138,141],level:14},
+    {key:'jessie',name:'Jessie · Equipo Rocket',ids:[23,108,202,269,336,469,778],level:14,rocket:true},
+    {key:'james',name:'James · Equipo Rocket',ids:[109,71,331,358,455,686,747],level:14,rocket:true}
+  ];
+  window.openPokemonMasters=function(){
+    const modal=document.getElementById('generic-modal'),title=document.getElementById('modal-title'),body=document.getElementById('modal-content');
+    if(!modal||!body)return; modal.style.display='flex'; body.innerHTML=''; title.textContent='🏆 Maestros Pokémon que visitan las islas';
+    const intro=document.createElement('p');intro.style.cssText='margin:0;font-size:12px;font-weight:800';intro.textContent='Elegí un maestro para iniciar un desafío. En los combates normales el rival usa 3 Pokémon; Jessie y James usan 2 Pokémon de su equipo de la serie.';body.appendChild(intro);
+    masters.forEach(m=>{const card=document.createElement('div');card.className='forager-box';card.style.cssText='padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';const info=document.createElement('div');info.innerHTML=`<b>${m.rocket?'🚀':'🧢'} ${m.name}</b><div style="font-size:11px;font-weight:700">${m.rocket?'Equipo Rocket · 2 Pokémon':'Maestro Pokémon · 3 Pokémon'} · Nv.${m.level}</div>`;const btn=document.createElement('button');btn.className='f-btn f-btn-gold';btn.textContent='⚔️ Retar';btn.onclick=()=>{if((state.team||[]).filter(p=>p.hp>0).length<(m.rocket?2:3)){toast(`Necesitás ${m.rocket?2:3} Pokémon sanos para este desafío.`);return;}const count=m.rocket?2:3;const roster=Array.from({length:count},(_,i)=>{const id=m.ids[i];return{id,level:m.level,hp:45+m.level*7,maxHp:45+m.level*7};});const first=roster[0];const wild={uid:'master_'+m.key+'_'+Date.now(),id:first.id,gx:Math.round(state.player.x/STEP),gy:Math.round(state.player.y/STEP),x:state.player.x,y:state.player.y,level:first.level,hp:first.hp,maxHp:first.maxHp,isTrainerBattle:true,isMasterChallenge:true,isRocketChallenge:!!m.rocket,trainerName:m.name,enemyRoster:roster,enemyIndex:0};modal.style.display='none';startCombat(wild);};card.append(info,btn);body.appendChild(card);});
+  };
+  const oldPicker=window.showCombatTeamPicker;
+  if(typeof oldPicker==='function') window.showCombatTeamPicker=function(wild){return oldPicker.apply(this,arguments);};
+  const oldStart=window.startCombat;
+  if(typeof oldStart==='function') window.startCombat=function(wild){const r=oldStart.apply(this,arguments);if(activeCombat&&wild&&Array.isArray(wild.enemyRoster)){activeCombat.enemyRoster=wild.enemyRoster;activeCombat.enemyIndex=wild.enemyIndex||0;}return r;};
+  const oldDefeat=window.handleWildDefeated;
+  if(typeof oldDefeat==='function') window.handleWildDefeated=function(wild){
+    const roster=activeCombat&&activeCombat.enemyRoster;
+    if(roster&&activeCombat.enemyIndex<roster.length-1){
+      activeCombat.turnBusy=true;activeCombat.defeatedCatchable=false;
+      const nextIndex=activeCombat.enemyIndex+1,next=roster[nextIndex];
+      document.getElementById('combat-msg').textContent=`¡${KANTO_NAMES_ES[wild.id]} cayó! ${activeCombat.wild.trainerName} envía a ${KANTO_NAMES_ES[next.id]}.`;
+      setTimeout(()=>{if(!activeCombat)return;activeCombat.enemyIndex=nextIndex;const base=activeCombat.wild;Object.assign(base,{id:next.id,level:next.level,hp:next.hp,maxHp:next.maxHp});activeCombat.turnBusy=false;activeCombat.submenu='moves';const img=document.getElementById('enemy-sprite');if(img){img.src=getAnimatedPokeUrl(next.id,false);img.style.filter='';}updateCombatUI();},850);
+      return;
+    }
+    const result=oldDefeat.apply(this,arguments);
+    if(wild?.isTeamRocketEvent) setTimeout(()=>{if(typeof completeTeamRocketDefeat==='function')completeTeamRocketDefeat();},1500);
+    return result;
+  };
+})();
+</script>
 
 </body>
 </html>
