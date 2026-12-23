@@ -3917,10 +3917,10 @@ function showCombatTeamPicker(wild) {
   const req = isGym ? getGymRequirement(isl || {tier:1}) : null;
   const islandCap = getCurrentIslandLevelCap(wild);
   const allCandidates = (state.team || []);
-  const candidates = allCandidates.filter(p => wild.isMasterChallenge ? p.hp > 0 : isPokemonAllowedOnIsland(p, wild));
+  const candidates = allCandidates.filter(p => wild.isMasterChallenge ? (Number(p.hp ?? p.maxHp ?? 1) > 0) : isPokemonAllowedOnIsland(p, wild));
   // Los Pokémon que superan el límite de la isla siguen en la colección,
   // pero no pueden seleccionarse para combatir hasta llegar a una isla superior.
-  const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : (wild.isRocketChallenge ? 2 : 3));
+  const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : (wild.isRocketChallenge ? 3 : 3));
   if (candidates.length < count || count < 1) {
     toast(isGym ? `Necesitás 6 Pokémon permitidos (máximo Nv.${islandCap}) para retar al gimnasio.` : (candidates.length === 0 ? `No tenés Pokémon habilitados para esta isla. Límite: Nv.${islandCap}.` : (isWildBattle ? 'Necesitás al menos un Pokémon para combatir.' : 'Necesitás al menos 2 Pokémon habilitados para este desafío.')));
     return;
@@ -3930,9 +3930,9 @@ function showCombatTeamPicker(wild) {
   const panel=document.createElement('div'); panel.style.cssText='width:min(520px,100%);max-height:90vh;overflow:auto;background:#fff8df;border:4px solid #171717;border-radius:18px;padding:14px;box-shadow:0 8px 0 #171717;';
   const selected=new Set();
   const heading=document.createElement('div'); heading.style.cssText='font-size:19px;font-weight:1000;text-align:center;margin-bottom:6px';
-  heading.textContent=isGym?'🏟️ Elegí 6 Pokémon para el gimnasio':(isWildBattle?'⚔️ Elegí tu equipo para combatir':(wild.isRocketChallenge?'🚀 Elegí 2 Pokémon contra el Equipo Rocket':'🧢 Elegí 3 Pokémon para el desafío')); panel.appendChild(heading);
+  heading.textContent=isGym?'🏟️ Elegí 6 Pokémon para el gimnasio':(isWildBattle?'⚔️ Elegí tu equipo para combatir':(wild.isRocketChallenge?'🚀 Elegí 3 Pokémon contra el Equipo Rocket':'🧢 Elegí 3 Pokémon para el desafío')); panel.appendChild(heading);
   const info=document.createElement('div'); info.style.cssText='font-size:13px;font-weight:800;text-align:center;margin-bottom:10px';
-  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, con al menos ${req.count} de tipo ${req.type}. El líder usará 6 Pokémon.`:(isWildBattle?`En esta isla podés usar Pokémon hasta Nv.${islandCap}.`:(wild.isRocketChallenge?'El Equipo Rocket usará 2 Pokémon.':'El entrenador usará 3 Pokémon.'));
+  info.textContent=isGym?`Necesitás 6 Pokémon de Nv.${req.level} o más, con al menos ${req.count} de tipo ${req.type}. El líder usará 6 Pokémon.`:(isWildBattle?`En esta isla podés usar Pokémon hasta Nv.${islandCap}.`:(wild.isRocketChallenge?'Jessie y James usarán 3 Pokémon de Kanto.':'El entrenador usará 3 Pokémon.'));
   panel.appendChild(info);
   const counter=document.createElement('div'); counter.style.cssText='text-align:center;font-weight:900;margin:8px'; panel.appendChild(counter);
   const grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px';
@@ -3959,7 +3959,7 @@ function showCombatTeamPicker(wild) {
   const confirm=document.createElement('button');confirm.textContent='¡A combatir!';confirm.disabled=true;confirm.style.cssText='flex:1;padding:12px;border:2px solid #171717;border-radius:10px;font-weight:900;background:#fde047';
   confirm.onclick=()=>{
     const chosen=candidates.filter(p=>selected.has(p.uid));
-    if(chosen.length!==count || chosen.some(p=>!isPokemonAllowedOnIsland(p,wild))) return;
+    if(chosen.length!==count || (!wild.isMasterChallenge && chosen.some(p=>!isPokemonAllowedOnIsland(p,wild)))) return;
     state.activePetUid=chosen[0].uid;
     combatSelectionState={allowedUids:chosen.map(p=>p.uid)};
     overlay.remove();combatSelectionBypass=true;startCombat(wild);combatSelectionBypass=false;
@@ -3974,13 +3974,13 @@ function startCombat(wild) {
   const islandCap = getCurrentIslandLevelCap(wild);
   const selectedUids = combatSelectionState?.allowedUids || [];
   const selectedPokemon = selectedUids.map(uid => (state.team || []).find(p => p.uid === uid)).filter(Boolean);
-  if (selectedPokemon.some(p => !isPokemonAllowedOnIsland(p, wild))) {
+  if (!wild.isMasterChallenge && selectedPokemon.some(p => !isPokemonAllowedOnIsland(p, wild))) {
     combatSelectionState = null;
     toast(`🔒 En esta isla solo podés combatir con Pokémon hasta Nv.${islandCap}.`);
     return;
   }
   let pet = getActivePet();
-  if (pet && !isPokemonAllowedOnIsland(pet, wild)) {
+  if (pet && !wild.isMasterChallenge && !isPokemonAllowedOnIsland(pet, wild)) {
     pet = selectedPokemon.find(p => p.hp > 0) || (state.team || []).find(p => p.hp > 0 && isPokemonAllowedOnIsland(p, wild));
     if (!pet) {
       combatSelectionState = null;
@@ -4623,6 +4623,30 @@ function throwBall(ballType) {
 function handleWildDefeated(wild) {
   if (wild && wild.isGymLeader) { document.getElementById('combat-msg').textContent='🏅 ¡Derrotaste al líder y ganaste la medalla!'; activeCombat.turnBusy=true; setTimeout(()=>finalizeDefeatedWild(wild,false),700); return; }
   if (wild && wild.isTrainerBattle) {
+    const roster = Array.isArray(wild.enemyRoster) ? wild.enemyRoster : [];
+    const nextIndex = (Number(wild.enemyIndex) || 0) + 1;
+    if (nextIndex < roster.length) {
+      wild.enemyIndex = nextIndex;
+      const next = roster[nextIndex];
+      wild.id = next.id;
+      wild.level = next.level || wild.level;
+      wild.maxHp = next.maxHp || next.hp || 1;
+      wild.hp = next.hp || wild.maxHp;
+      wild.isShiny = false;
+      activeCombat.turnBusy = true;
+      document.getElementById('combat-msg').textContent = `¡${wild.trainerName} envía a ${KANTO_NAMES_ES[wild.id] || 'su siguiente Pokémon'}!`;
+      const enemyImg = document.getElementById('enemy-sprite');
+      if (enemyImg) {
+        enemyImg.style.filter = '';
+        applyPokeImg(enemyImg, wild.id, false);
+      }
+      setTimeout(() => {
+        if (!activeCombat || activeCombat.wild !== wild) return;
+        activeCombat.turnBusy = false;
+        updateCombatUI();
+      }, 650);
+      return;
+    }
     document.getElementById('combat-msg').textContent = `¡Ganaste el combate contra ${wild.trainerName}!`;
     activeCombat.turnBusy = true;
     setTimeout(() => {
@@ -4632,7 +4656,14 @@ function handleWildDefeated(wild) {
       document.getElementById('hud-floating-top').style.display = 'flex';
       document.getElementById('icon-menu-wrapper').style.display = 'flex';
       document.getElementById('mobile-dpad').style.display = '';
+      if (wild.isMasterChallenge) {
+        const reward = 120 + (Number(wild.level)||5) * 12;
+        state.money += reward;
+        state.berry = (Number(state.berry)||0) + 2;
+        toast(`🏆 ¡Desafío de Maestros superado! +${reward} 💰 y +2 🍒.`);
+      }
       updateHUD(); saveGame();
+      if (wild.isTeamRocketEvent) completeTeamRocketDefeat();
     }, 1400);
     return;
   }
@@ -5932,6 +5963,48 @@ let teamRocketEvent = {
   blastAngle: 0
 };
 
+
+const POKEMON_MASTERS_KANTO = [
+  {key:'ash',name:'Ash Ketchum',pokes:[25,1,4]},
+  {key:'misty',name:'Misty',pokes:[120,121,54]},
+  {key:'brock',name:'Brock',pokes:[74,95,58]},
+  {key:'gary',name:'Gary Oak',pokes:[133,58,9]}
+];
+function openPokemonMasters() {
+  if (activeCombat) { toast('⚔️ Terminá el combate actual antes de entrar a los retos de Maestros.'); return; }
+  const healthyCount=(state.team||[]).filter(p=>Number(p.hp ?? p.maxHp ?? 1)>0).length;
+  if (healthyCount < 3) { toast('🏆 Necesitás al menos 3 Pokémon sanos en tu equipo para los retos 3 vs 3.'); return; }
+  const existing=document.getElementById('masters-challenge-overlay');
+  if(existing) existing.remove();
+  const overlay=document.createElement('div');
+  overlay.id='masters-challenge-overlay';
+  overlay.style.cssText='position:fixed;inset:0;z-index:32000;background:rgba(8,15,25,.9);display:flex;align-items:center;justify-content:center;padding:12px;';
+  const panel=document.createElement('div');
+  panel.style.cssText='width:min(560px,100%);max-height:90vh;overflow:auto;background:#fff8df;border:4px solid #171717;border-radius:18px;padding:16px;box-shadow:0 8px 0 #171717;';
+  panel.innerHTML='<div style="font-size:22px;font-weight:1000;text-align:center;margin-bottom:6px">🏆 Maestros Pokémon de Kanto</div><div style="font-weight:800;text-align:center;margin-bottom:12px">Retos de entrenador 3 vs 3. Elegí un maestro; después se abrirá el selector para marcar exactamente 3 Pokémon sanos. Durante el combate podrás cambiar entre ellos.</div>';
+  POKEMON_MASTERS_KANTO.forEach((master,index)=>{
+    const card=document.createElement('button');
+    card.type='button';
+    card.style.cssText='display:block;width:100%;text-align:left;margin:8px 0;padding:12px;border:3px solid #171717;border-radius:12px;background:#fff;font-weight:900;font-size:15px;';
+    card.innerHTML=`🏅 ${master.name}<div style="font-size:12px;color:#57534e;margin-top:4px">Equipo: ${master.pokes.map(id=>KANTO_NAMES_ES[id]||'Pokémon').join(' · ')}</div><div style="font-size:12px;color:#166534;margin-top:4px">Combate 3 contra 3</div>`;
+    card.onclick=()=>{
+      overlay.remove();
+      const healthy=(state.team||[]).filter(p=>Number(p.hp ?? p.maxHp ?? 1)>0);
+      if(healthy.length<3){toast('🏆 Necesitás 3 Pokémon sanos para este reto.');return;}
+      const level=Math.max(5,Math.min(60,Math.max(...healthy.map(p=>Number(p.level)||1),5)));
+      const roster=master.pokes.map(id=>({id,level,hp:Math.round((25+level*7)),maxHp:Math.round((25+level*7))}));
+      const wild={uid:'master_'+master.key+'_'+Date.now(),id:roster[0].id,gx:Math.floor(state.player.x/STEP),gy:Math.floor(state.player.y/STEP),x:state.player.x,y:state.player.y,level:roster[0].level,hp:roster[0].hp,maxHp:roster[0].maxHp,isTrainerBattle:true,isMasterChallenge:true,trainerName:master.name,enemyRoster:roster,enemyIndex:0};
+      startCombat(wild);
+      if(activeCombat){const msg=document.getElementById('combat-msg');if(msg)msg.textContent=`🏆 ¡${master.name} te reta a un combate 3 vs 3!`;}
+    };
+    panel.appendChild(card);
+  });
+  const close=document.createElement('button');
+  close.type='button';close.textContent='Cerrar';close.style.cssText='width:100%;padding:12px;border:3px solid #171717;border-radius:12px;background:#fee2e2;font-weight:900;margin-top:8px;';
+  close.onclick=()=>overlay.remove();panel.appendChild(close);
+  overlay.appendChild(panel);document.body.appendChild(overlay);
+}
+
 const ROCKET_INTRO_LATINO = "¡Prepárense para los problemas! ¡Y más vale que teman! Para proteger al mundo de la devastación, para unir a los pueblos dentro de nuestra nación... ¡Jessie! ¡James! ¡El Equipo Rocket viajando a la velocidad de la luz! ¡Ríndanse ahora o prepárense a luchar! ¡Meowth, así es!";
 const ROCKET_BLASTOFF_LATINO = "¡El Equipo Rocket ha sido vencido otra vez!";
 
@@ -6062,9 +6135,18 @@ function startTeamRocketBattle() {
     isTeamRocket: true,
     lunge: 0,
     phase: 0,
-    isTeamRocket: false, isTrainerBattle: true, isRocketChallenge: true, isTeamRocketEvent: true,
+    isTrainerBattle: true, isRocketChallenge: true, isTeamRocketEvent: true,
     trainerName: 'Jessie y James',
-    enemyRoster: (()=>{const jessie=[23,108,202,269,336,469,778],james=[109,110,71,331,358,455,686,747];const pick=a=>a[Math.floor(Math.random()*a.length)];return [pick(jessie),pick(james)].map(id=>({id,level:teamRocketEvent.rocketPokeLvl,hp:32+teamRocketEvent.rocketPokeLvl*6,maxHp:32+teamRocketEvent.rocketPokeLvl*6}));})(), enemyIndex:0
+    enemyRoster: (()=>{
+      // Solo Pokémon #001–#151 vistos en la serie original de Kanto.
+      const jessie=[23,24,108]; // Ekans, Arbok, Lickitung
+      const james=[109,110,71,52]; // Koffing, Weezing, Victreebel, Meowth
+      const pick=a=>a[Math.floor(Math.random()*a.length)];
+      const ids=[pick(jessie),pick(james)];
+      const rest=[...jessie,...james].filter(id=>!ids.includes(id));
+      ids.push(pick(rest));
+      return ids.map((id,index)=>({id,trainer:jessie.includes(id)?'Jessie':'James',level:teamRocketEvent.rocketPokeLvl,hp:32+teamRocketEvent.rocketPokeLvl*6,maxHp:32+teamRocketEvent.rocketPokeLvl*6}));
+    })(), enemyIndex:0
   };
   rocketWild.id=rocketWild.enemyRoster[0].id; rocketWild.hp=rocketWild.enemyRoster[0].hp; rocketWild.maxHp=rocketWild.enemyRoster[0].maxHp;
   startCombat(rocketWild);
@@ -6092,8 +6174,8 @@ function completeTeamRocketDefeat() {
   playSfxPickup();
   spawnParticles(teamRocketEvent.x, teamRocketEvent.y, '#ef4444', 22);
   spawnParticles(teamRocketEvent.x, teamRocketEvent.y, '#facc15', 18);
-  showSpeechBubble("✨ ¡El Equipo Rocket ha sido vencido otra vez! ✨", canvas.width / 2, canvas.height / 2 - 40);
-  toast(`🚀 ¡Derrotaste a Jessie y James! Recuperaste lo robado y ganaste +${bonusMoney} 💰.`);
+  showSpeechBubble("🚀 ¡El Equipo Rocket ha sido vencido otra vez!", canvas.width / 2, canvas.height / 2 - 40);
+  toast(`🚀 ¡El Equipo Rocket ha sido vencido otra vez! Recuperaste lo robado y ganaste +${bonusMoney} 💰.`);
   speakLatinoCharacter(ROCKET_BLASTOFF_LATINO, 1.32);
   updateHUD();
   saveGame();
@@ -6198,7 +6280,7 @@ function updatePoliceAndRocket(dt) {
     teamRocketEvent.blastTimer -= dt;
     teamRocketEvent.x += teamRocketEvent.blastVx * dt;
     teamRocketEvent.y += teamRocketEvent.blastVy * dt;
-    teamRocketEvent.blastAngle += dt * 14;
+    teamRocketEvent.blastAngle += dt * 18;
     if (Math.random() < 0.45) {
       spawnParticles(teamRocketEvent.x, teamRocketEvent.y, '#ffffff', 2);
     }
@@ -8736,62 +8818,40 @@ requestAnimationFrame(gameLoop);
    ======================================================================== */
 (() => {
   'use strict';
-  const AUDIO_ROOT = 'audio/';
-  const audioState = { music:null, sfx:null, context:'islands', lastPokemonCry:0, muted:false, lastTrack:'' };
+  const audioState = { music:null, sfx:null, cry:null, context:'islands', lastPokemonCry:0, muted:false, lastTrack:'' };
   const $ = id => document.getElementById(id);
-  const musicFiles = {
-    islands: ['music/islands/island-01.mp3','music/islands/island-02.mp3','music/islands/island-03.mp3','music/islands/island-04.mp3','music/islands/island-05.mp3','music/islands/island-06.mp3'],
-    wild: ['music/battles/wild-pokemon.mp3'],
-    rare: ['music/battles/rare-pokemon.mp3'],
-    rocket: ['music/events/team-rocket.mp3'],
-    trainer: ['music/events/trainer-challenge.mp3'],
-    gym: ['music/events/gym-challenge.mp3'],
-    fishing: ['music/events/fishing.mp3'],
-    character: ['music/events/character-selection.mp3']
-  };
-  function audioPath(path){ return AUDIO_ROOT + String(path).replace(/^\/+/, ''); }
+  // No hay MP3 locales de música ni de efectos. La música del juego se genera con Web Audio.
   function stopExternalMusic(){
     if(audioState.music){ audioState.music.pause(); audioState.music.currentTime=0; }
     audioState.lastTrack=''; window.pfExternalMusicPlaying=false;
   }
   function playMusicContext(context, variant=0){
-    if(!window.musicEnabled && typeof musicEnabled!=='undefined' && !musicEnabled) return;
-    const files=musicFiles[context] || musicFiles.islands;
-    const index=context==='islands' ? Math.abs(Number(variant)||0)%files.length : 0;
-    const path=files[index];
-    if(!path || audioState.lastTrack===path && audioState.music && !audioState.music.paused) return;
-    if(!audioState.music){ audioState.music=new Audio(); audioState.music.loop=true; audioState.music.volume=.38; }
-    audioState.music.pause(); audioState.music.src=audioPath(path); audioState.music.currentTime=0;
-    audioState.music.oncanplay=()=>{ if(!audioState.muted){ audioState.music.play().then(()=>{window.pfExternalMusicPlaying=true;}).catch(()=>{window.pfExternalMusicPlaying=false;}); } };
-    audioState.music.onerror=()=>{ window.pfExternalMusicPlaying=false; audioState.lastTrack=''; };
-    audioState.lastTrack=path; audioState.context=context; audioState.music.load();
+    // La música se reproduce desde KANTO_SONGS/BATTLE_MELODY (Web Audio).
+    // Esta función solo registra el contexto; nunca solicita archivos MP3 locales.
+    audioState.context=context||'islands';
+    stopExternalMusic();
   }
-  function playSfxFile(path, volume=.65){
-    if(audioState.muted) return;
+  // Los gritos se obtienen directamente de la biblioteca pública de PokéAPI (OGG), nunca de carpetas locales.
+  function playPokemonCry(id){
+    const n=Math.max(1,Math.min(151,Number(id)||1));
+    if(audioState.muted)return;
     try{
-      if(!audioState.sfx) audioState.sfx=new Audio();
-      const a=audioState.sfx.cloneNode(); a.src=audioPath(path); a.volume=volume;
-      a.play().catch(()=>{});
+      if(audioState.cry){audioState.cry.pause();audioState.cry.currentTime=0;}
+      audioState.cry=new Audio(`https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${n}.ogg`);
+      audioState.cry.volume=.58;
+      audioState.cry.play().catch(()=>{});
+      audioState.lastPokemonCry=n;
     }catch(_){ }
   }
-  function playPokemonCry(id){
-    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
-    playSfxFile(`pokemon/cries/${n}.mp3`,.55);
-    audioState.lastPokemonCry=Number(id)||0;
-  }
-  function playPokemonOnomatopoeia(id){
-    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
-    playSfxFile(`pokemon/onomatopeyas/${n}.mp3`,.72);
-  }
-  function playNamedSfx(name){ playSfxFile(`sfx/${name}.mp3`); }
+  // No se cargan efectos MP3 locales: el proyecto no incluye audio/sfx ni
+  // audio/pokemon/onomatopeyas. Los efectos originales sintetizados siguen activos.
+  function playPokemonOnomatopoeia(id){ /* Sin archivo local: no realizar solicitudes MP3. */ }
+  function playNamedSfx(name){ /* Sin archivo local: no realizar solicitudes a audio/sfx/. */ }
   window.pfPlayMusicContext=playMusicContext;
   window.pfPlaySfx=playNamedSfx;
   window.pfPlayPokemonCry=playPokemonCry;
   window.pfPlayPokemonOnomatopoeia=playPokemonOnomatopoeia;
-  window.pfAudioFolders={
-    music:'audio/music/', pokemonCries:'audio/pokemon/cries/', pokemonOnomatopoeias:'audio/pokemon/onomatopeyas/',
-    characters:'audio/characters/', sfx:'audio/sfx/'
-  };
+  window.pfAudioFolders={music:'Web Audio · melodías generadas',pokemonCries:'PokéAPI · cries/pokemon/latest/*.ogg'};
 
   // Audio global: permite silenciar tanto archivos como música sintetizada.
   const oldToggleMusic=window.toggleMusic;
@@ -8803,16 +8863,16 @@ requestAnimationFrame(gameLoop);
       const b=$('btn-music'); if(b) b.innerHTML=`${audioState.muted?'🔇':'🎵'}<span class="m-lbl">Audio</span>`;
       if(typeof toast==='function') toast(audioState.muted?'🔇 Audio silenciado':'🎵 Audio activado');
       if(typeof musicEnabled!=='undefined') musicEnabled=!audioState.muted;
-    } else if(oldToggleMusic) oldToggleMusic();
+    } else if(oldToggleMusic) {
+      oldToggleMusic();
+      audioState.muted=!(typeof musicEnabled==='undefined' ? true : musicEnabled);
+      if(audioState.muted && audioState.cry){audioState.cry.pause();audioState.cry.currentTime=0;}
+    }
   };
   const oldNextMusic=window.nextMusicTrack;
   window.nextMusicTrack=function(){
-    const ctx=audioState.context||'islands';
-    if(ctx==='islands'){
-      const current=musicFiles.islands.indexOf(audioState.lastTrack);
-      playMusicContext('islands',(current+1+musicFiles.islands.length)%musicFiles.islands.length);
-      if(typeof toast==='function') toast('🎶 Cambiando música de isla');
-    } else if(oldNextMusic) oldNextMusic();
+    // Avanza por las 20 melodías sintetizadas del juego; no busca MP3 externos.
+    if(oldNextMusic) oldNextMusic();
   };
 
   // Efectos por acción: fallan silenciosamente y conservan el sonido original como respaldo.
@@ -8848,13 +8908,7 @@ requestAnimationFrame(gameLoop);
   const oldRocket=window.triggerTeamRocketEvent;
   if(typeof oldRocket==='function') window.triggerTeamRocketEvent=function(){const r=oldRocket.apply(this,arguments);playMusicContext('rocket');playNamedSfx('rocket-arrive');return r;};
 
-  // Refuerza efectos ya existentes con archivos externos opcionales.
-  ['playSfxHit','playSfxPickup','playSfxAttack'].forEach((name)=>{
-    const original=window[name]; if(typeof original!=='function')return;
-    window[name]=function(){ const result=original.apply(this,arguments); playNamedSfx(name==='playSfxHit'?'pokemon-hit':name==='playSfxPickup'?'item-pickup':'pokemon-attack'); return result; };
-  });
-  const oldExecuteMove=window.executePlayerMove;
-  if(typeof oldExecuteMove==='function') window.executePlayerMove=function(){playNamedSfx('pokemon-attack');return oldExecuteMove.apply(this,arguments);};
+  // Se conservan los efectos de combate sintetizados originales; no se adjuntan MP3 locales.
 
   // 151 Pokémon: el HUD reproduce el grito al primer toque y onomatopeya al segundo.
   const hud=$('active-pet-hud');
@@ -8869,8 +8923,7 @@ requestAnimationFrame(gameLoop);
   document.addEventListener('click',e=>{
     const card=e.target.closest('.trainer-card.selected, .trainer-card, .starter-card');
     if(card){
-      if(card.classList.contains('starter-card')) playSfxFile('sfx/pokemon-select.mp3',.7);
-      else { const key=(card.dataset.trainer||card.dataset.id||card.textContent||'').toLowerCase(); const slug=key.includes('misty')?'misty':key.includes('brock')?'brock':'ash'; playSfxFile(`characters/${slug}-select.mp3`,.7); }
+      // Seleccionar personaje o inicial no busca archivos MP3 locales.
     }
     if(e.target.closest('#btn-cmd-fight')) playNamedSfx('menu-select');
     if(e.target.closest('#btn-cmd-bag')) playNamedSfx('bag-open');
@@ -8952,7 +9005,7 @@ requestAnimationFrame(gameLoop);
   setInterval(()=>{
     if(typeof state==='undefined'||!state.started||(typeof activeCombat!=='undefined'&&activeCombat)||(typeof fishingState!=='undefined'&&fishingState.active)||['rocket','trainer','gym','rare','wild','fishing'].includes(audioState.context))return;
     const idx=getIslandMusicIndex();
-    if(audioState.context!=='islands'||audioState.lastTrack!==musicFiles.islands[idx])playMusicContext('islands',idx);
+    if(audioState.context!=='islands')playMusicContext('islands',idx);
   },5000);
 })();
 </script>
@@ -8986,8 +9039,14 @@ requestAnimationFrame(gameLoop);
 #pf-card-deck .deck-panel{background:#172033;color:#f8fafc;border:2px solid #d6a83e;border-radius:16px;width:min(1100px,100%);max-height:92vh;overflow:auto;padding:16px}
 #pf-card-deck .deck-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 #pf-card-deck .deck-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin-top:14px}
-#pf-card-deck .deck-card{background:#263449;border:1px solid #52627a;border-radius:10px;padding:7px;min-width:0}
-#pf-card-deck .deck-card img{width:100%;display:block;border-radius:7px}
+#pf-card-deck .deck-card{background:#263449;border:1px solid #52627a;border-radius:10px;padding:9px;min-width:0;position:relative;cursor:pointer;transition:transform .15s}
+#pf-card-deck .deck-card:hover{transform:translateY(-3px)}
+#pf-card-deck .deck-card .deck-stack{position:relative;padding:0 5px 5px 0}
+#pf-card-deck .deck-card .deck-stack:before,#pf-card-deck .deck-card .deck-stack:after{content:'';position:absolute;inset:5px 0 0 5px;border:1px solid #94a3b8;border-radius:8px;background:#334155;z-index:0}
+#pf-card-deck .deck-card .deck-stack:after{inset:2px 3px 3px 2px;background:#475569}
+#pf-card-deck .deck-card img{width:100%;display:block;border-radius:7px;position:relative;z-index:1}
+#pf-card-deck .deck-quantity{position:absolute;right:5px;top:5px;z-index:3;min-width:30px;height:30px;padding:0 7px;border-radius:18px;background:#facc15;color:#171717;border:2px solid #171717;display:flex;align-items:center;justify-content:center;font-weight:1000;box-shadow:0 2px 0 #000}
+#pf-card-deck .deck-card .deck-repeat{margin-top:7px}
 #pf-card-deck .deck-card small{display:block;overflow-wrap:anywhere;color:#cbd5e1;margin-top:5px}
 #pf-card-deck input{max-width:240px;padding:9px;border-radius:7px;border:1px solid #64748b}
 #pf-card-deck button{cursor:pointer;padding:8px 11px;border:0;border-radius:7px;font-weight:800}
@@ -8995,9 +9054,18 @@ requestAnimationFrame(gameLoop);
 #pf-card-deck .deck-repeat{color:#facc15;font-weight:900}
 #pf-card-deck .deck-note{color:#cbd5e1;font-size:12px}
 #pf-card-viewer{position:fixed;inset:0;z-index:10100;background:rgba(0,0,0,.94);display:none;align-items:center;justify-content:center;padding:14px}
-#pf-card-viewer .viewer-panel{width:min(620px,100%);max-height:96vh;display:flex;flex-direction:column;align-items:center;gap:10px}
-#pf-card-viewer img{display:block;max-width:100%;max-height:78vh;object-fit:contain;border-radius:12px;box-shadow:0 8px 35px #000}
-#pf-card-viewer .viewer-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#pf-card-viewer{padding:10px;overflow:auto}
+#pf-card-viewer .viewer-panel{width:min(760px,100%);min-height:90vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+#pf-card-viewer .viewer-card{width:min(82vw,430px);height:min(72vh,610px);min-height:280px;position:relative;display:flex;align-items:center;justify-content:center}
+#pf-card-viewer img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:12px;box-shadow:0 8px 35px #000}
+#pf-card-viewer .viewer-back{width:100%;height:100%;border:9px solid #e7e5e4;border-radius:20px;box-shadow:0 8px 35px #000;background:radial-gradient(circle at center,#f8fafc 0 18%,#dc2626 19% 34%,#1e3a8a 35% 100%);display:none;align-items:center;justify-content:center;flex-direction:column;color:white;font-weight:1000;text-shadow:0 2px 4px #000;letter-spacing:2px}
+#pf-card-viewer .viewer-back .back-ball{width:46%;aspect-ratio:1;border:10px solid white;border-radius:50%;background:linear-gradient(to bottom,#ef4444 0 47%,#fff 48% 52%,#172033 53%);box-shadow:0 0 0 5px #172033}
+#pf-card-viewer .viewer-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+#pf-card-viewer .viewer-nav{display:flex;gap:12px;align-items:center;justify-content:center;color:#fff;font-weight:900}
+#pf-card-viewer:fullscreen{background:#020617;padding:8px}
+#pf-card-viewer:fullscreen .viewer-panel{min-height:100vh}
+#pf-card-viewer:fullscreen .viewer-card{height:min(76vh,760px);width:min(78vw,500px)}
+@media(max-width:560px){#pf-card-viewer .viewer-card{width:min(86vw,360px);height:62vh}#pf-card-viewer .viewer-panel{min-height:95vh}}
 #pf-card-viewer button{border:0;border-radius:9px;padding:11px 16px;font-weight:900;cursor:pointer}
 </style>
 <div id="pf-card-deck">
@@ -9016,9 +9084,12 @@ requestAnimationFrame(gameLoop);
 </div>
 <div id="pf-card-viewer" role="dialog" aria-modal="true" aria-label="Carta ampliada" onclick="if(event.target===this)PF.closeCardViewer()">
  <div class="viewer-panel">
-  <img id="pf-card-viewer-image" alt="Carta Pokémon ampliada">
+  <div class="viewer-nav"><button id="pf-card-prev" style="background:#334155;color:white">◀ Anterior</button><span id="pf-card-viewer-index">1 / 1</span><button id="pf-card-next" style="background:#334155;color:white">Siguiente ▶</button></div>
+  <div class="viewer-card"><img id="pf-card-viewer-image" alt="Carta Pokémon ampliada"><div id="pf-card-viewer-back" class="viewer-back"><div class="back-ball"></div><div style="margin-top:18px">POKÉMON</div><small style="margin-top:6px;letter-spacing:1px">TRADING CARD GAME</small></div></div>
   <div class="viewer-actions">
-   <button id="pf-card-download" style="background:#d6a83e;color:#211">⬇ Descargar imagen original</button>
+   <button id="pf-card-flip" style="background:#2563eb;color:white">🔄 Ver reverso</button>
+   <button id="pf-card-download" style="background:#d6a83e;color:#211">⬇ Descargar carta</button>
+   <button id="pf-card-fullscreen" style="background:#0f766e;color:white">⛶ Pantalla completa</button>
    <button onclick="PF.closeCardViewer()" style="background:#b91c1c;color:white">Cerrar ✕</button>
   </div>
   <div id="pf-card-viewer-status" class="deck-note"></div>
@@ -9225,17 +9296,30 @@ requestAnimationFrame(gameLoop);
  'Bulbasaur','Ivysaur','Venusaur','Charmander','Charmeleon','Charizard','Squirtle','Wartortle','Blastoise','Caterpie','Metapod','Butterfree','Weedle','Kakuna','Beedrill','Pidgey','Pidgeotto','Pidgeot','Rattata','Raticate','Spearow','Fearow','Ekans','Arbok','Pikachu','Raichu','Sandshrew','Sandslash','Nidoran♀','Nidorina','Nidoqueen','Nidoran♂','Nidorino','Nidoking','Clefairy','Clefable','Vulpix','Ninetales','Jigglypuff','Wigglytuff','Zubat','Golbat','Oddish','Gloom','Vileplume','Paras','Parasect','Venonat','Venomoth','Diglett','Dugtrio','Meowth','Persian','Psyduck','Golduck','Mankey','Primeape','Growlithe','Arcanine','Poliwag','Poliwhirl','Poliwrath','Abra','Kadabra','Alakazam','Machop','Machoke','Machamp','Bellsprout','Weepinbell','Victreebel','Tentacool','Tentacruel','Geodude','Graveler','Golem','Ponyta','Rapidash','Slowpoke','Slowbro','Magnemite','Magneton',"Farfetch'd",'Doduo','Dodrio','Seel','Dewgong','Grimer','Muk','Shellder','Cloyster','Gastly','Haunter','Gengar','Onix','Drowzee','Hypno','Krabby','Kingler','Voltorb','Electrode','Exeggcute','Exeggutor','Cubone','Marowak','Hitmonlee','Hitmonchan','Lickitung','Koffing','Weezing','Rhyhorn','Rhydon','Chansey','Tangela','Kangaskhan','Horsea','Seadra','Goldeen','Seaking','Staryu','Starmie','Mr. Mime','Scyther','Jynx','Electabuzz','Magmar','Pinsir','Tauros','Magikarp','Gyarados','Lapras','Ditto','Eevee','Vaporeon','Jolteon','Flareon','Porygon','Omanyte','Omastar','Kabuto','Kabutops','Aerodactyl','Snorlax','Articuno','Zapdos','Moltres','Dratini','Dragonair','Dragonite','Mewtwo','Mew'];
  function cardStatus(msg,bad=false){const el=$('pf-deck-status');if(el){el.textContent=msg;el.style.color=bad?'#fca5a5':'#cbd5e1'}}
  function updateCardCount(){const el=$('pf-card-count');if(el)el.textContent=String(cardDeckRows.length)}
+ function cardGroupKey(row){const d=row.card_data||{};return String(d.id||row.card_id||row.id)+'|'+String(d.language||'')}
+ function getGroupedCards(){
+  const map=new Map();
+  cardDeckRows.forEach(row=>{const key=cardGroupKey(row);if(!map.has(key))map.set(key,{key,rows:[],card_data:row.card_data||{}});map.get(key).rows.push(row)});
+  return [...map.values()];
+ }
  function renderCardDeck(){
   const grid=$('pf-deck-cards');if(!grid)return;grid.innerHTML='';
   if(!cardDeckRows.length){grid.textContent='Todavía no tenés cartas. Cada captura exitosa puede darte una carta de SV – 151.';updateCardCount();return}
-  cardDeckRows.forEach(row=>{
-   const d=row.card_data||{};const card=document.createElement('div');card.className='deck-card';
-   card.style.outline=String(selectedDeckCardId)===String(row.id)?'3px solid #facc15':'none';
-   const img=document.createElement('img');img.loading='lazy';img.src=d.image?(d.image+'/low.webp'):'';img.alt=d.name||d.id||'Carta';img.onerror=()=>{if(d.image)img.src=d.image+'/low.png'};img.title='Tocá para ver la carta en pantalla completa';img.style.cursor='zoom-in';img.onclick=(ev)=>{ev.stopPropagation();openCardViewer(d)};
+  getGroupedCards().forEach(group=>{
+   const d=group.card_data,card=document.createElement('div');card.className='deck-card';
+   const selected=group.rows.some(r=>String(r.id)===String(selectedDeckCardId));
+   card.style.outline=selected?'3px solid #facc15':'none';
+   const stack=document.createElement('div');stack.className='deck-stack';
+   const img=document.createElement('img');img.loading='lazy';img.src=d.image?(d.image+'/low.webp'):'';img.alt=d.name||d.id||'Carta';img.onerror=()=>{if(d.image)img.src=d.image+'/low.png'};
+   const qty=document.createElement('span');qty.className='deck-quantity';qty.textContent='×'+group.rows.length;qty.title=group.rows.length+' copia(s)';
+   stack.append(img,qty);
    const name=document.createElement('b');name.textContent=d.name||'Carta SV 151';
    const small=document.createElement('small');small.textContent=(d.id||'')+' · '+(d.language||'').toUpperCase();
-   const repeat=document.createElement('div');repeat.className='deck-repeat';repeat.textContent='Copia individual';
-   card.append(img,name,small,repeat);card.onclick=()=>{selectedDeckCardId=row.id;renderCardDeck()};grid.appendChild(card);
+   const repeat=document.createElement('div');repeat.className='deck-repeat';repeat.textContent=group.rows.length>1?group.rows.length+' copias apiladas':'1 copia';
+   card.append(stack,name,small,repeat);
+   card.onclick=()=>{selectedDeckCardId=group.rows[0].id;renderCardDeck()};
+   img.onclick=(ev)=>{ev.stopPropagation();selectedDeckCardId=group.rows[0].id;renderCardDeck();openCardViewer(d,group.key)};
+   grid.appendChild(card);
   });
   updateCardCount();
  }
@@ -9247,7 +9331,7 @@ requestAnimationFrame(gameLoop);
   cardStatus('Cargando tu colección…');
   const {data,error}=await getClient().from('player_cards').select('id,card_data,created_at').eq('owner_user_id',session.user.id).order('created_at',{ascending:true});
   if(error){cardStatus('No se pudo cargar el mazo: '+error.message,true);return}
-  cardDeckRows.splice(0,cardDeckRows.length,...(data||[]));renderCardDeck();cardStatus(cardDeckRows.length+' carta(s). Las repetidas se conservan como copias separadas.');
+  cardDeckRows.splice(0,cardDeckRows.length,...(data||[]));renderCardDeck();cardStatus(cardDeckRows.length+' carta(s) · '+getGroupedCards().length+' cartas distintas. Las repetidas se muestran apiladas con su cantidad.');
  }
  async function award151Card(pokemonId){
   try{
@@ -9280,15 +9364,21 @@ requestAnimationFrame(gameLoop);
    toast('🃏 ¡Carta aleatoria SV 151 obtenida!'+(session?' Guardada en tu cuenta.':' Se guardó localmente; iniciá sesión para sincronizarla.'));
   }catch(e){console.warn('SV151 card drop:',e);toast('⚠️ No se pudo obtener/guardar la carta SV 151. Revisá conexión y Supabase.')}
  }
- function openCardViewer(cardData){
-  const viewer=$('pf-card-viewer'),img=$('pf-card-viewer-image'),status=$('pf-card-viewer-status'),download=$('pf-card-download');
-  if(!viewer||!cardData||!cardData.image)return;
-  const original=cardData.image+'/high.webp';
-  img.onerror=()=>{img.onerror=null;img.src=cardData.image+'/high.png'};
+ let viewerGroups=[],viewerIndex=0,viewerShowingBack=false;
+ function renderViewerCard(){
+  const group=viewerGroups[viewerIndex];if(!group)return;
+  const cardData=group.card_data||{},img=$('pf-card-viewer-image'),back=$('pf-card-viewer-back');
+  const original=cardData.image?cardData.image+'/high.webp':'';
+  img.onerror=()=>{img.onerror=null;if(cardData.image)img.src=cardData.image+'/high.png'};
   img.src=original;img.alt=cardData.name||'Carta Pokémon';
-  status.textContent=(cardData.name||'Carta')+' · '+(cardData.id||'');
-  download.onclick=async()=>{
-   status.textContent='Preparando descarga…';
+  img.style.display=viewerShowingBack?'none':'block';back.style.display=viewerShowingBack?'flex':'none';
+  $('pf-card-viewer-status').textContent=(cardData.name||'Carta')+' · '+(cardData.id||'')+' · '+group.rows.length+' copia(s)';
+  $('pf-card-viewer-index').textContent=(viewerIndex+1)+' / '+viewerGroups.length;
+  $('pf-card-flip').textContent=viewerShowingBack?'↩ Ver frente':'🔄 Ver reverso';
+  $('pf-card-prev').disabled=viewerGroups.length<2;$('pf-card-next').disabled=viewerGroups.length<2;
+  $('pf-card-download').disabled=viewerShowingBack;
+  $('pf-card-download').onclick=async()=>{
+   $('pf-card-viewer-status').textContent='Preparando descarga…';
    try{
     let response=await fetch(original),extension='webp';
     if(!response.ok){response=await fetch(cardData.image+'/high.png');extension='png'}
@@ -9296,12 +9386,20 @@ requestAnimationFrame(gameLoop);
     const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
     a.href=url;a.download=(String(cardData.id||'carta-sv151').replace(/[^a-z0-9_-]/gi,'_'))+'.'+extension;
     document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
-    status.textContent='Descarga iniciada.';
-   }catch(e){status.textContent='No se pudo descargar desde el navegador. Abrí la imagen y guardala desde el menú del navegador.';console.warn(e)}
+    $('pf-card-viewer-status').textContent='Descarga iniciada.';
+   }catch(e){$('pf-card-viewer-status').textContent='No se pudo descargar desde el navegador. Abrí la imagen y guardala desde el menú del navegador.';console.warn(e)}
   };
-  viewer.style.display='flex';
  }
- function closeCardViewer(){const viewer=$('pf-card-viewer');if(viewer)viewer.style.display='none'}
+ function openCardViewer(cardData,key){
+  const viewer=$('pf-card-viewer');if(!viewer||!cardData||!cardData.image)return;
+  viewerGroups=getGroupedCards();viewerIndex=Math.max(0,viewerGroups.findIndex(g=>g.key===key||g.card_data.id===cardData.id));
+  if(!viewerGroups.length)viewerGroups=[{key:'single',rows:[{}],card_data:cardData}];
+  viewerShowingBack=false;renderViewerCard();viewer.style.display='flex';
+ }
+ function changeViewerCard(delta){if(!viewerGroups.length)return;viewerIndex=(viewerIndex+delta+viewerGroups.length)%viewerGroups.length;viewerShowingBack=false;renderViewerCard()}
+ function toggleViewerSide(){viewerShowingBack=!viewerShowingBack;renderViewerCard()}
+ async function enterCardFullscreen(){const el=$('pf-card-viewer');try{if(el.requestFullscreen)await el.requestFullscreen();else $('pf-card-viewer-status').textContent='El navegador no permite pantalla completa; el visor ya ocupa toda la pantalla.';}catch(_){$('pf-card-viewer-status').textContent='El navegador bloqueó pantalla completa; el visor permanece ampliado.'}}
+ function closeCardViewer(){const viewer=$('pf-card-viewer');if(viewer){viewer.style.display='none';if(document.fullscreenElement===viewer&&document.exitFullscreen)document.exitFullscreen().catch(()=>{})}}
  async function syncPendingCards(){
   if(!session||!Array.isArray(state.tcg151Pending)||!state.tcg151Pending.length)return;
   const pending=state.tcg151Pending.slice();
@@ -9328,6 +9426,8 @@ requestAnimationFrame(gameLoop);
 
  async function init(){
   $('pf-card-transfer').onclick=transferSelectedCard;
+  $('pf-card-prev').onclick=()=>changeViewerCard(-1);$('pf-card-next').onclick=()=>changeViewerCard(1);
+  $('pf-card-flip').onclick=toggleViewerSide;$('pf-card-fullscreen').onclick=enterCardFullscreen;
   $('pf-login').onclick=login;$('pf-register').onclick=register;$('pf-logout').onclick=logout;$('pf-save-avatar').onclick=saveAvatar;
   $('pf-use-cloud').onclick=()=>resolveConflict(true);$('pf-keep-local').onclick=()=>resolveConflict(false);
   const old=window.saveGame;
