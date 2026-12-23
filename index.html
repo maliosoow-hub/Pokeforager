@@ -3917,7 +3917,7 @@ function showCombatTeamPicker(wild) {
   const req = isGym ? getGymRequirement(isl || {tier:1}) : null;
   const islandCap = getCurrentIslandLevelCap(wild);
   const allCandidates = (state.team || []);
-  const candidates = allCandidates.filter(p => wild.isMasterChallenge ? (Number(p.hp ?? p.maxHp ?? 1) > 0) : isPokemonAllowedOnIsland(p, wild));
+  const candidates = allCandidates.filter(p => wild.isMasterChallenge ? (Number(p.hp ?? p.maxHp ?? 1) > 0) : isPokemonAllowedOnIsland(p, wild)).sort((a,b)=>(Number(b.level)||1)-(Number(a.level)||1));
   // Los Pokémon que superan el límite de la isla siguen en la colección,
   // pero no pueden seleccionarse para combatir hasta llegar a una isla superior.
   const count = isGym ? 6 : (isWildBattle ? Math.min(2, candidates.length) : (wild.isRocketChallenge ? 3 : 3));
@@ -4570,30 +4570,39 @@ function throwBall(ballType) {
         vfxLayer.appendChild(stars);
 
         playSfxPickup();
-        if (!state.pokedex.includes(wild.id)) state.pokedex.push(wild.id);
-        const alreadyOwned = state.team.some(p => p.id === wild.id);
-        if (!alreadyOwned) {
+        if (!wild.isShiny && !state.pokedex.includes(wild.id)) state.pokedex.push(wild.id);
+        const sameCollection = state.team.filter(p => Number(p.id) === Number(wild.id) && !!p.isShiny === !!wild.isShiny);
+        if (!sameCollection.length) {
           const caught = createPokemonInstance(wild.id, wild.level, !!wild.isShiny);
           state.team.push(caught);
-          // Abrir la ficha completa de la Pokédex al terminar la animación de captura.
           window.__pfNewCaptureDexId = wild.id;
-          toast(`🎉 ¡Atrapaste a ${KANTO_NAMES_ES[wild.id]} (Nv.${wild.level})!`);
+          window.__pfNewCaptureShiny = !!wild.isShiny;
+          toast(`🎉 ¡Atrapaste a ${KANTO_NAMES_ES[wild.id]}${wild.isShiny?' SHINY':''} (Nv.${wild.level})!`);
           document.getElementById('combat-msg').textContent = `¡Gotcha! ¡${KANTO_NAMES_ES[wild.id]} fue capturado!`;
         } else {
-          state.money += wild.level * 12;
-          toast(`✨ ¡${KANTO_NAMES_ES[wild.id]} registrado! Ya lo tenías (+${wild.level * 12} 💰 de bonificación).`);
-          document.getElementById('combat-msg').textContent = `¡Ya tienes a ${KANTO_NAMES_ES[wild.id]}! Recibiste +${wild.level * 12} 💰.`;
+          const highest = Math.max(...sameCollection.map(p=>Number(p.level)||1),Number(wild.level)||1);
+          const lowest = sameCollection.sort((a,b)=>(Number(a.level)||1)-(Number(b.level)||1))[0];
+          const oldLevel=Number(lowest.level)||1;
+          if(oldLevel<highest){
+            lowest.level=highest;
+            if(lowest.maxHp)lowest.maxHp=Math.max(lowest.maxHp,10+lowest.level*3);
+            if(lowest.hp!==undefined)lowest.hp=Math.min(lowest.maxHp||lowest.hp,lowest.hp+3*(lowest.level-oldLevel));
+            toast(`⬆️ ${KANTO_NAMES_ES[wild.id]}${wild.isShiny?' shiny':''}: el ejemplar más débil subió a Nv.${lowest.level}.`);
+          }else toast(`✨ Ya tenías ${KANTO_NAMES_ES[wild.id]}${wild.isShiny?' shiny':''}.`);
+          state.money += wild.level * 6;
+          document.getElementById('combat-msg').textContent = `¡${KANTO_NAMES_ES[wild.id]} registrado!`;
         }
         // Una carta aleatoria de SV – 151 por cada captura exitosa (puede repetirse).
         if (window.PF && typeof window.PF.award151Card === "function") window.PF.award151Card(wild.id);
         setTimeout(() => {
           finalizeDefeatedWild(wild, true);
           const capturedId = window.__pfNewCaptureDexId;
-          window.__pfNewCaptureDexId = null;
+          const capturedShiny = !!window.__pfNewCaptureShiny;
+          window.__pfNewCaptureDexId = null; window.__pfNewCaptureShiny = false;
           if (capturedId === wild.id) {
             setTimeout(async () => {
               openModal('pokedex');
-              await openPokedexDetail(capturedId);
+              await openPokedexDetail(capturedId, capturedShiny);
               saveGame();
             }, 250);
           }
@@ -4890,7 +4899,7 @@ function payTrainerCost(cost) {
   state.key -= (cost.key || 0);
 }
 
-function openModal(type) {
+async function openModal(type) {
   stopPokedexSpeech();
   document.getElementById('icon-drawer').classList.remove('open');
   const ttsBtn = document.getElementById('btn-dex-tts');
@@ -5150,8 +5159,8 @@ function openModal(type) {
   }
 
   if (type === 'pokedex') {
-    const ownedIds = [...new Set((state.team || []).map(p => p.id))].sort((a, b) => a - b);
-    const mode = ['evolutions','shiny'].includes(window.__dexFilterMode) ? window.__dexFilterMode : 'owned';
+    const ownedIds = [...new Set((state.team || []).filter(p=>!p.isShiny).map(p => p.id))].sort((a, b) => a - b);
+    const mode = ['evolutions','shiny','gifts'].includes(window.__dexFilterMode) ? window.__dexFilterMode : 'owned';
     title.textContent = `📖 Mi Pokédex (${ownedIds.length}/151 Capturados)`;
 
     const filterBar = document.createElement('div');
@@ -5173,10 +5182,20 @@ function openModal(type) {
     btnEvo.textContent = '🧬 Evoluciones de mis Pokémon';
     btnEvo.onclick = () => { window.__dexFilterMode = 'evolutions'; openModal('pokedex'); };
 
+    const btnGifts=document.createElement('button');btnGifts.className=mode==='gifts'?'f-btn f-btn-blue':'f-btn';btnGifts.textContent='🎁 Regalos recibidos';btnGifts.onclick=()=>{window.__dexFilterMode='gifts';openModal('pokedex');};
     filterBar.appendChild(btnOwned);
     filterBar.appendChild(btnShiny);
+    filterBar.appendChild(btnGifts);
     filterBar.appendChild(btnEvo);
     body.appendChild(filterBar);
+
+    if(mode==='gifts'){
+      const gifts=window.PF?await window.PF.loadReceivedGifts():[];
+      const giftGrid=document.createElement('div');giftGrid.className='grid-list';
+      if(!gifts.length){const empty=document.createElement('div');empty.className='forager-box';empty.textContent='Todavía no recibiste Pokémon como regalo.';giftGrid.appendChild(empty);}
+      gifts.forEach(g=>{const d=g.pokemon_data||{};const card=document.createElement('div');card.className='item-card';card.style.padding='9px';card.innerHTML=`<img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${d.isShiny?'shiny/':''}${d.id}.png" style="width:58px"><b>${d.isShiny?'✨ ':''}${KANTO_NAMES_ES[d.id]||d.name||'Pokémon'} · Nv.${d.level||1}</b><small>🎁 Te lo regaló ${String(g.sender_username||'Entrenador')}</small>`;giftGrid.appendChild(card);});
+      body.appendChild(giftGrid);return;
+    }
 
     if (mode === 'shiny') {
       const shinyGrid=document.createElement('div'); shinyGrid.className='grid-list'; shinyGrid.style.gridTemplateColumns='repeat(auto-fill,minmax(105px,1fr))';
@@ -5503,6 +5522,7 @@ async function openPokedexDetail(id, shinyMode=false, pokemonUid=null) {
   ]);
 
   const ownedPoke = (state.team || []).find(p => pokemonUid ? p.uid === pokemonUid : p.id === id && (!!p.isShiny === !!shinyMode)) || null;
+
   const currentLvl = ownedPoke ? Number(ownedPoke.level) || 1 : 1;
   if (ownedPoke && !ownedPoke.selectedAbilityKey && abilitiesList[0]) {
     ownedPoke.selectedAbilityKey = abilitiesList[0].key;
@@ -5547,6 +5567,11 @@ async function openPokedexDetail(id, shinyMode=false, pokemonUid=null) {
       <button class="f-btn" onclick="openModal('pokedex')">⬅ Volver a la Pokédex</button>
     </div>
   `;
+  if(ownedPoke){
+    const giftBtn=document.createElement('button');giftBtn.className='f-btn f-btn-blue';giftBtn.textContent='🎁 Regalar este Pokémon';
+    giftBtn.onclick=async()=>{const recipient=prompt('Nombre de usuario al que querés regalarlo:');if(!recipient)return;try{await window.PF.sendPokemonGift(ownedPoke.uid,recipient);toast('🎁 Pokémon enviado a '+recipient+'.');closeModal();openModal('pokedex');}catch(e){toast('No se pudo enviar: '+e.message);}};
+    body.appendChild(giftBtn);
+  }
 
   const dexMainImage = body.querySelector('#dex-front-preview');
   if (dexMainImage) pfOfflineAssetUrl(data.sprite).then(async cachedUrl => {
@@ -5630,69 +5655,21 @@ async function openPokedexDetail(id, shinyMode=false, pokemonUid=null) {
 }
 
 function openOakCombatTeamModal() {
-  const modal = document.getElementById('generic-modal');
-  const title = document.getElementById('modal-title');
-  const body = document.getElementById('modal-content');
-  modal.style.display = 'flex';
-  body.innerHTML = '';
-  title.textContent = "🔬 Casa del Prof. Oak — Equipo de Combate (Máx. 6)";
-
-  const uniqueTeam = [];
-  const seen = new Set();
-  for (const p of (state.team || [])) {
-    if (!seen.has(p.id)) {
-      seen.add(p.id);
-      uniqueTeam.push(p);
-    }
-  }
-  state.team = uniqueTeam;
-
-  const islandCap = getCurrentIslandLevelCap(null);
-  const info = document.createElement('p');
-  info.style.cssText = 'margin:0;font-size:12px;font-weight:700;color:#334155;';
-  info.textContent = `Tienes ${uniqueTeam.length} Pokémon únicos capturados. Puedes llevar hasta 6 Pokémon activos para combatir (el primero es tu mascota principal). En esta isla solo pueden combatir los de Nv.${islandCap} o menos.`;
-  body.appendChild(info);
-
-  const grid = document.createElement('div');
-  grid.className = 'grid-list';
-  uniqueTeam.forEach((p, idx) => {
-    const inCombat6 = idx < 6;
-    const isActive = p.uid === state.activePetUid;
-    const card = document.createElement('div');
-    card.className = 'item-card';
-    card.style.background = isActive ? '#fef08a' : (inCombat6 ? '#dcfce7' : '#f1f5f9');
-    card.innerHTML = `
-      <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${p.id}.png">
-      <div style="font-weight:900;font-size:13px;">${KANTO_NAMES_ES[p.id]} <span style="color:#b45309;">Nv.${p.level}</span></div>
-      <div style="font-size:11px;font-weight:800;">${inCombat6 ? '⚔️ En los 6 de combate' : '📦 Reserva'}</div>
-    `;
-
-    const btn = document.createElement('button');
-    btn.className = isActive ? 'f-btn f-btn-gold' : 'f-btn f-btn-blue';
-    btn.style.fontSize = '11px';
-    btn.textContent = isActive ? '⭐ Líder de Combate' : 'Elegir para Combate';
-    const levelBlocked = !isPokemonAllowedOnIsland(p, null);
-    btn.disabled = isActive || levelBlocked;
-    if (levelBlocked) {
-      btn.textContent = `🔒 Requiere isla Nv.${Math.ceil((Number(p.level)||1)/10)}`;
-      btn.title = `Este Pokémon supera el límite actual de Nv.${islandCap}.`;
-    }
-    btn.onclick = () => {
-      if (!isPokemonAllowedOnIsland(p, null)) {
-        toast(`🔒 En esta isla solo podés elegir Pokémon hasta Nv.${islandCap}.`);
-        return;
-      }
-      state.team = [p, ...state.team.filter(x => x.uid !== p.uid)];
-      state.activePetUid = p.uid;
-      state.helpers = state.helpers.filter(u => u !== p.uid);
-      updateHUD();
-      saveGame();
-      openOakCombatTeamModal();
-    };
-    card.appendChild(btn);
-    grid.appendChild(card);
-  });
+  const modal=document.getElementById('generic-modal'),title=document.getElementById('modal-title'),body=document.getElementById('modal-content');
+  modal.style.display='flex';body.innerHTML='';title.textContent='🧭 Expediciones del Profesor Oak';
+  state.expeditions=Array.isArray(state.expeditions)?state.expeditions:[];
+  const islandLevel=Math.max(1,Number(getCurrentIslandLevelCap(null))||1),target=Math.max(1,islandLevel-5),now=Date.now();
+  state.expeditions=state.expeditions.filter(e=>(state.team||[]).some(p=>p.uid===e.uid));
+  state.expeditions.forEach(e=>{const p=(state.team||[]).find(x=>x.uid===e.uid);if(!p)return;const gained=Math.floor(Math.max(0,now-(Number(e.startedAt)||now))/300000);p.level=Math.max(Number(p.level)||1,Math.min(Number(e.targetLevel)||target,(Number(e.startLevel)||1)+gained));if((Number(p.level)||1)>=(Number(e.targetLevel)||target)){e.completed=true;e.completedAt=now;}});
+  const intro=document.createElement('p');intro.style.cssText='font-weight:800;font-size:13px;margin:0 0 8px';intro.textContent=`Oak selecciona automáticamente tus 5 Pokémon de menor nivel. En esta isla podrán entrenar hasta Nv.${target}. Cada nivel requiere 5 minutos.`;body.appendChild(intro);
+  const active=new Set(state.expeditions.filter(e=>!e.completed).map(e=>e.uid));
+  const lowest=[...(state.team||[])].filter(p=>!active.has(p.uid)).sort((a,b)=>(Number(a.level)||1)-(Number(b.level)||1)).slice(0,5);
+  const grid=document.createElement('div');grid.className='grid-list';
+  [...state.expeditions.map(e=>({uid:e.uid,expedition:true})),...lowest.map(p=>({uid:p.uid}))].forEach(item=>{const p=(state.team||[]).find(x=>x.uid===item.uid);if(!p)return;const card=document.createElement('div');card.className='item-card';card.style.padding='9px';const img=document.createElement('img');img.src=`https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${p.isShiny?'shiny/':''}${p.id}.png`;img.style.width='58px';const name=document.createElement('b');name.textContent=`${p.isShiny?'✨ ':''}${KANTO_NAMES_ES[p.id]} · Nv.${p.level}`;const status=document.createElement('small');const e=state.expeditions.find(x=>x.uid===p.uid);status.textContent=e?(e.completed?'✅ Expedición completada':`🧭 En entrenamiento · objetivo Nv.${e.targetLevel}`):((Number(p.level)||1)>=target?'Ya alcanzó el objetivo':'Listo para expedición');card.append(img,name,status);grid.appendChild(card);});
   body.appendChild(grid);
+  const start=document.createElement('button');start.className='f-btn f-btn-green';start.textContent='🚀 Enviar los 5 más débiles a entrenar';start.disabled=!lowest.some(p=>(Number(p.level)||1)<target)||state.expeditions.some(e=>!e.completed);
+  start.onclick=()=>{const startedAt=Date.now();lowest.filter(p=>(Number(p.level)||1)<target).forEach(p=>state.expeditions.push({uid:p.uid,startLevel:Number(p.level)||1,targetLevel:target,startedAt,minutesPerLevel:5,completed:false}));saveGame();openOakCombatTeamModal();toast('🧭 ¡El Profesor Oak envió a tus Pokémon a entrenar!');};body.appendChild(start);
+  const note=document.createElement('small');note.textContent='El progreso continúa aunque cierres el juego. Volvé a abrir el laboratorio para actualizar los niveles.';body.appendChild(note);saveGame();
 }
 
 function closeModal() {
@@ -9085,9 +9062,8 @@ requestAnimationFrame(gameLoop);
 <div id="pf-card-viewer" role="dialog" aria-modal="true" aria-label="Carta ampliada" onclick="if(event.target===this)PF.closeCardViewer()">
  <div class="viewer-panel">
   <div class="viewer-nav"><button id="pf-card-prev" style="background:#334155;color:white">◀ Anterior</button><span id="pf-card-viewer-index">1 / 1</span><button id="pf-card-next" style="background:#334155;color:white">Siguiente ▶</button></div>
-  <div class="viewer-card"><img id="pf-card-viewer-image" alt="Carta Pokémon ampliada"><div id="pf-card-viewer-back" class="viewer-back"><div class="back-ball"></div><div style="margin-top:18px">POKÉMON</div><small style="margin-top:6px;letter-spacing:1px">TRADING CARD GAME</small></div></div>
+  <div class="viewer-card"><img id="pf-card-viewer-image" alt="Carta Pokémon ampliada"></div>
   <div class="viewer-actions">
-   <button id="pf-card-flip" style="background:#2563eb;color:white">🔄 Ver reverso</button>
    <button id="pf-card-download" style="background:#d6a83e;color:#211">⬇ Descargar carta</button>
    <button id="pf-card-fullscreen" style="background:#0f766e;color:white">⛶ Pantalla completa</button>
    <button onclick="PF.closeCardViewer()" style="background:#b91c1c;color:white">Cerrar ✕</button>
@@ -9228,12 +9204,16 @@ requestAnimationFrame(gameLoop);
  async function startPresence(){
   const c=getClient();if(!session||channel)return;
   channel=c.channel('pf-world-presence',{config:{presence:{key:session.user.id},broadcast:{self:false}}});
-  channel.on('presence',{event:'sync'},()=>{remotePlayers.clear();const all=channel.presenceState();Object.entries(all).forEach(([uid,items])=>{if(uid===session.user.id)return;const p=items&&items[0];if(p&&p.x!==undefined)remotePlayers.set(uid,p)});});
-  channel.on('presence',{event:'join'},()=>{}).on('presence',{event:'leave'},()=>{});
-  const result=await channel.subscribe(async st=>{if(st==='SUBSCRIBED')await trackPresence()});
-  if(result==='CHANNEL_ERROR'||result==='TIMED_OUT')say('No se pudo conectar al multijugador. Revisá la conexión.',true);
+  const syncRemote=()=>{remotePlayers.clear();const all=channel.presenceState();Object.entries(all).forEach(([uid,items])=>{if(uid===session?.user?.id)return;const p=items&&items[0];if(p&&Number.isFinite(Number(p.x))&&Number.isFinite(Number(p.y)))remotePlayers.set(uid,p)});};
+  channel.on('presence',{event:'sync'},syncRemote);
+  channel.on('presence',{event:'join'},syncRemote).on('presence',{event:'leave'},syncRemote);
+  channel.subscribe(async st=>{
+    if(st==='SUBSCRIBED'){await trackPresence().catch(e=>say('No se pudo publicar tu posición: '+e.message,true));syncRemote();say('Multijugador conectado.');}
+    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED'){say('Multijugador desconectado. Se intentará reconectar al recuperar la conexión.',true);remotePlayers.clear();}
+  });
   clearInterval(presenceTimer);
   presenceTimer=setInterval(()=>{if(channel&&session&&state.started)trackPresence().catch(()=>{})},1200);
+  if(!window.__pfPresenceReconnect){window.__pfPresenceReconnect=true;window.addEventListener('online',()=>{if(session&&channel){try{getClient().removeChannel(channel)}catch(_){}channel=null;startPresence().catch(()=>{})}});}
  }
  async function trackPresence(){
   if(!channel||!session||!state.started)return;
@@ -9367,16 +9347,15 @@ requestAnimationFrame(gameLoop);
  let viewerGroups=[],viewerIndex=0,viewerShowingBack=false;
  function renderViewerCard(){
   const group=viewerGroups[viewerIndex];if(!group)return;
-  const cardData=group.card_data||{},img=$('pf-card-viewer-image'),back=$('pf-card-viewer-back');
+  const cardData=group.card_data||{},img=$('pf-card-viewer-image');
   const original=cardData.image?cardData.image+'/high.webp':'';
   img.onerror=()=>{img.onerror=null;if(cardData.image)img.src=cardData.image+'/high.png'};
   img.src=original;img.alt=cardData.name||'Carta Pokémon';
-  img.style.display=viewerShowingBack?'none':'block';back.style.display=viewerShowingBack?'flex':'none';
+  img.style.display='block';
   $('pf-card-viewer-status').textContent=(cardData.name||'Carta')+' · '+(cardData.id||'')+' · '+group.rows.length+' copia(s)';
   $('pf-card-viewer-index').textContent=(viewerIndex+1)+' / '+viewerGroups.length;
-  $('pf-card-flip').textContent=viewerShowingBack?'↩ Ver frente':'🔄 Ver reverso';
   $('pf-card-prev').disabled=viewerGroups.length<2;$('pf-card-next').disabled=viewerGroups.length<2;
-  $('pf-card-download').disabled=viewerShowingBack;
+  $('pf-card-download').disabled=false;
   $('pf-card-download').onclick=async()=>{
    $('pf-card-viewer-status').textContent='Preparando descarga…';
    try{
@@ -9427,14 +9406,22 @@ requestAnimationFrame(gameLoop);
  async function init(){
   $('pf-card-transfer').onclick=transferSelectedCard;
   $('pf-card-prev').onclick=()=>changeViewerCard(-1);$('pf-card-next').onclick=()=>changeViewerCard(1);
-  $('pf-card-flip').onclick=toggleViewerSide;$('pf-card-fullscreen').onclick=enterCardFullscreen;
+  const cardViewer=$('pf-card-viewer');let touchStartX=0,touchStartY=0;
+  cardViewer.addEventListener('touchstart',ev=>{const t=ev.changedTouches[0];touchStartX=t.clientX;touchStartY=t.clientY;},{passive:true});
+  cardViewer.addEventListener('touchend',ev=>{const t=ev.changedTouches[0],dx=t.clientX-touchStartX,dy=t.clientY-touchStartY;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.25)changeViewerCard(dx<0?1:-1);},{passive:true});
+  $('pf-card-fullscreen').onclick=enterCardFullscreen;
   $('pf-login').onclick=login;$('pf-register').onclick=register;$('pf-logout').onclick=logout;$('pf-save-avatar').onclick=saveAvatar;
   $('pf-use-cloud').onclick=()=>resolveConflict(true);$('pf-keep-local').onclick=()=>resolveConflict(false);
   const old=window.saveGame;
   if(typeof old==='function')window.saveGame=function(manual=false){old(manual);queueSave()};
   const persistLocal=()=>{try{localStorage.setItem('pokeforager_save_v3',JSON.stringify(state))}catch(e){console.warn('PF local save:',e)}};
   document.addEventListener('visibilitychange',()=>{if(document.hidden){persistLocal();if(session&&!cloudConflict)cloudSaveNow().catch(()=>{})}});
-  setInterval(()=>{if(state.started){persistLocal();if(session&&!cloudConflict)cloudSaveNow().catch(e=>console.warn('PF autosave:',e))}},15000);
+  setInterval(()=>{if(state.started){
+    let changed=false;const now=Date.now();
+    (state.expeditions||[]).forEach(e=>{if(e.completed)return;const p=(state.team||[]).find(x=>x.uid===e.uid);if(!p)return;const target=Number(e.targetLevel)||1,gained=Math.floor(Math.max(0,now-(Number(e.startedAt)||now))/300000),next=Math.min(target,(Number(e.startLevel)||1)+gained);if(next>(Number(p.level)||1)){p.level=next;changed=true;}if(next>=target){e.completed=true;e.completedAt=now;changed=true;}});
+    if(changed){updateHUD();saveGame();}
+    persistLocal();if(session&&!cloudConflict)cloudSaveNow().catch(e=>console.warn('PF autosave:',e))
+  }},15000);
   window.addEventListener('online',()=>{if(session&&!cloudConflict){say('Conexión recuperada. Sincronizando partida…');cloudSaveNow().catch(e=>say('No se pudo sincronizar: '+e.message,true))}});
   try{const c=getClient();if(c){const {data}=await c.auth.getSession();session=data.session;if(session){await cloudLoadOrMigrate();}}}catch(e){console.warn('PF cloud init:',e)}
  }
@@ -9447,6 +9434,31 @@ requestAnimationFrame(gameLoop);
   award151Card,
   close(){ $('pf-account-overlay').style.display='none'},
   remotePlayers,
+  async sendPokemonGift(uid,username){
+    if(!session)throw new Error('Iniciá sesión para regalar Pokémon.');
+    if(cloudConflict)throw new Error('Resolvé primero el conflicto de guardado en la nube.');
+    await cloudSaveNow();
+    const {data,error}=await getClient().rpc('transfer_pokemon_gift',{p_pokemon_uid:String(uid),p_to_username:String(username||'').trim()});
+    if(error)throw error;if(!data?.ok)throw new Error(data?.message||'No se pudo enviar el regalo.');
+    if(data.sender_revision)cloudRevision=Number(data.sender_revision)||cloudRevision;
+    const idx=(state.team||[]).findIndex(p=>String(p.uid)===String(uid));if(idx>=0)state.team.splice(idx,1);
+    saveGame();return data;
+  },
+  async loadReceivedGifts(){
+    if(!session)return [];
+    const c=getClient();
+    const {data,error}=await c.from('pokemon_gifts').select('id,sender_username,pokemon_data,created_at').eq('recipient_user_id',session.user.id).order('created_at',{ascending:false});
+    if(error)throw error;
+    const latest=await c.from('game_saves').select('save_data,revision').eq('user_id',session.user.id).maybeSingle();
+    if(!latest.error&&latest.data&&Number(latest.data.revision)>cloudRevision){
+      const cloudTeam=Array.isArray(latest.data.save_data?.team)?latest.data.save_data.team:[];
+      const localIds=new Set((state.team||[]).map(p=>String(p.uid)));
+      const additions=cloudTeam.filter(p=>!localIds.has(String(p.uid)));
+      if(additions.length){state.team=[...(state.team||[]),...additions];updateHUD();try{localStorage.setItem('pokeforager_save_v3',JSON.stringify(state))}catch(_){}}
+      cloudRevision=Number(latest.data.revision)||cloudRevision;
+    }
+    return data||[];
+  },
   // Identificador estable de la isla ocupada para filtrar la presencia remota.
   currentIslandKey(){ return nearestIslandKey(Number(state.player.x)||0, Number(state.player.y)||0); }
  };
