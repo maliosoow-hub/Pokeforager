@@ -8729,9 +8729,154 @@ requestAnimationFrame(gameLoop);
 
 
 <script>
-/* Audio externo desactivado: no solicitar MP3 que no existen en el repositorio. */
+/* ========================================================================
+   POKÉFORAGER AUDIO HUB + REVISIÓN RÁPIDA DE 4 MOVIMIENTOS
+   Los archivos se cargan desde /audio. Si faltan, el juego sigue funcionando
+   con los tonos originales y no genera errores.
+   ======================================================================== */
 (() => {
   'use strict';
+  const AUDIO_ROOT = 'audio/';
+  const audioState = { music:null, sfx:null, context:'islands', lastPokemonCry:0, muted:false, lastTrack:'' };
+  const $ = id => document.getElementById(id);
+  const musicFiles = {
+    islands: ['music/islands/island-01.mp3','music/islands/island-02.mp3','music/islands/island-03.mp3','music/islands/island-04.mp3','music/islands/island-05.mp3','music/islands/island-06.mp3'],
+    wild: ['music/battles/wild-pokemon.mp3'],
+    rare: ['music/battles/rare-pokemon.mp3'],
+    rocket: ['music/events/team-rocket.mp3'],
+    trainer: ['music/events/trainer-challenge.mp3'],
+    gym: ['music/events/gym-challenge.mp3'],
+    fishing: ['music/events/fishing.mp3'],
+    character: ['music/events/character-selection.mp3']
+  };
+  function audioPath(path){ return AUDIO_ROOT + String(path).replace(/^\/+/, ''); }
+  function stopExternalMusic(){
+    if(audioState.music){ audioState.music.pause(); audioState.music.currentTime=0; }
+    audioState.lastTrack=''; window.pfExternalMusicPlaying=false;
+  }
+  function playMusicContext(context, variant=0){
+    if(!window.musicEnabled && typeof musicEnabled!=='undefined' && !musicEnabled) return;
+    const files=musicFiles[context] || musicFiles.islands;
+    const index=context==='islands' ? Math.abs(Number(variant)||0)%files.length : 0;
+    const path=files[index];
+    if(!path || audioState.lastTrack===path && audioState.music && !audioState.music.paused) return;
+    if(!audioState.music){ audioState.music=new Audio(); audioState.music.loop=true; audioState.music.volume=.38; }
+    audioState.music.pause(); audioState.music.src=audioPath(path); audioState.music.currentTime=0;
+    audioState.music.oncanplay=()=>{ if(!audioState.muted){ audioState.music.play().then(()=>{window.pfExternalMusicPlaying=true;}).catch(()=>{window.pfExternalMusicPlaying=false;}); } };
+    audioState.music.onerror=()=>{ window.pfExternalMusicPlaying=false; audioState.lastTrack=''; };
+    audioState.lastTrack=path; audioState.context=context; audioState.music.load();
+  }
+  function playSfxFile(path, volume=.65){
+    if(audioState.muted) return;
+    try{
+      if(!audioState.sfx) audioState.sfx=new Audio();
+      const a=audioState.sfx.cloneNode(); a.src=audioPath(path); a.volume=volume;
+      a.play().catch(()=>{});
+    }catch(_){ }
+  }
+  function playPokemonCry(id){
+    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
+    playSfxFile(`pokemon/cries/${n}.mp3`,.55);
+    audioState.lastPokemonCry=Number(id)||0;
+  }
+  function playPokemonOnomatopoeia(id){
+    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
+    playSfxFile(`pokemon/onomatopeyas/${n}.mp3`,.72);
+  }
+  function playNamedSfx(name){ playSfxFile(`sfx/${name}.mp3`); }
+  window.pfPlayMusicContext=playMusicContext;
+  window.pfPlaySfx=playNamedSfx;
+  window.pfPlayPokemonCry=playPokemonCry;
+  window.pfPlayPokemonOnomatopoeia=playPokemonOnomatopoeia;
+  window.pfAudioFolders={
+    music:'audio/music/', pokemonCries:'audio/pokemon/cries/', pokemonOnomatopoeias:'audio/pokemon/onomatopeyas/',
+    characters:'audio/characters/', sfx:'audio/sfx/'
+  };
+
+  // Audio global: permite silenciar tanto archivos como música sintetizada.
+  const oldToggleMusic=window.toggleMusic;
+  window.toggleMusic=function(){
+    if(audioState.music){
+      audioState.muted=!audioState.muted;
+      if(audioState.muted){audioState.music.pause();window.pfExternalMusicPlaying=false;}
+      else if(audioState.music.src){audioState.music.play().then(()=>window.pfExternalMusicPlaying=true).catch(()=>{});}
+      const b=$('btn-music'); if(b) b.innerHTML=`${audioState.muted?'🔇':'🎵'}<span class="m-lbl">Audio</span>`;
+      if(typeof toast==='function') toast(audioState.muted?'🔇 Audio silenciado':'🎵 Audio activado');
+      if(typeof musicEnabled!=='undefined') musicEnabled=!audioState.muted;
+    } else if(oldToggleMusic) oldToggleMusic();
+  };
+  const oldNextMusic=window.nextMusicTrack;
+  window.nextMusicTrack=function(){
+    const ctx=audioState.context||'islands';
+    if(ctx==='islands'){
+      const current=musicFiles.islands.indexOf(audioState.lastTrack);
+      playMusicContext('islands',(current+1+musicFiles.islands.length)%musicFiles.islands.length);
+      if(typeof toast==='function') toast('🎶 Cambiando música de isla');
+    } else if(oldNextMusic) oldNextMusic();
+  };
+
+  // Efectos por acción: fallan silenciosamente y conservan el sonido original como respaldo.
+  const oldStartCombat=window.startCombat;
+  if(typeof oldStartCombat==='function') window.startCombat=function(wild){
+    const result=oldStartCombat.apply(this,arguments);
+    let ctx='wild';
+    if(wild?.isGymLeader) ctx='gym';
+    else if(wild?.isRocket || wild?.teamRocket || /rocket/i.test(wild?.trainerName||'')) ctx='rocket';
+    else if(wild?.isTrainerBattle) ctx='trainer';
+    else if(wild?.isLegendary || wild?.isRare || wild?.shiny || wild?.rarity==='rare') ctx='rare';
+    playMusicContext(ctx);
+    playNamedSfx('battle-start');
+    return result;
+  };
+  const oldEndCombat=window.endCombat;
+  if(typeof oldEndCombat==='function') window.endCombat=function(){
+    const r=oldEndCombat.apply(this,arguments); playNamedSfx('battle-end');
+    setTimeout(()=>{if(!(typeof activeCombat!=='undefined' && activeCombat)) playMusicContext('islands',getIslandMusicIndex());},250); return r;
+  };
+  function getIslandMusicIndex(){
+    try{
+      const x=state.player.x,y=state.player.y;
+      let nearest=0,best=Infinity;
+      (state.islands||[]).forEach((isl,i)=>{const d=Math.hypot((isl.gx*STEP)-x,(isl.gy*STEP)-y);if(d<best){best=d;nearest=i;}});
+      return nearest;
+    }catch(_){return 0;}
+  }
+  const oldFishing=window.startFishingMinigame;
+  if(typeof oldFishing==='function') window.startFishingMinigame=function(){const r=oldFishing.apply(this,arguments);playMusicContext('fishing');playNamedSfx('fishing-bite');return r;};
+  const oldCancelFishing=window.cancelFishing;
+  if(typeof oldCancelFishing==='function') window.cancelFishing=function(){const r=oldCancelFishing.apply(this,arguments);if(!(typeof activeCombat!=='undefined'&&activeCombat))playMusicContext('islands',getIslandMusicIndex());return r;};
+  const oldRocket=window.triggerTeamRocketEvent;
+  if(typeof oldRocket==='function') window.triggerTeamRocketEvent=function(){const r=oldRocket.apply(this,arguments);playMusicContext('rocket');playNamedSfx('rocket-arrive');return r;};
+
+  // Refuerza efectos ya existentes con archivos externos opcionales.
+  ['playSfxHit','playSfxPickup','playSfxAttack'].forEach((name)=>{
+    const original=window[name]; if(typeof original!=='function')return;
+    window[name]=function(){ const result=original.apply(this,arguments); playNamedSfx(name==='playSfxHit'?'pokemon-hit':name==='playSfxPickup'?'item-pickup':'pokemon-attack'); return result; };
+  });
+  const oldExecuteMove=window.executePlayerMove;
+  if(typeof oldExecuteMove==='function') window.executePlayerMove=function(){playNamedSfx('pokemon-attack');return oldExecuteMove.apply(this,arguments);};
+
+  // 151 Pokémon: el HUD reproduce el grito al primer toque y onomatopeya al segundo.
+  const hud=$('active-pet-hud');
+  if(hud) hud.addEventListener('click',()=>{
+    const pet=typeof getActivePet==='function'?getActivePet():null;
+    if(!pet)return;
+    if((pet.clickCount||0)===1) playPokemonCry(pet.id);
+    else if((pet.clickCount||0)===2) playPokemonOnomatopoeia(pet.id);
+  },true);
+
+  // Selección de protagonista: audio opcional por clave de personaje.
+  document.addEventListener('click',e=>{
+    const card=e.target.closest('.trainer-card.selected, .trainer-card, .starter-card');
+    if(card){
+      if(card.classList.contains('starter-card')) playSfxFile('sfx/pokemon-select.mp3',.7);
+      else { const key=(card.dataset.trainer||card.dataset.id||card.textContent||'').toLowerCase(); const slug=key.includes('misty')?'misty':key.includes('brock')?'brock':'ash'; playSfxFile(`characters/${slug}-select.mp3`,.7); }
+    }
+    if(e.target.closest('#btn-cmd-fight')) playNamedSfx('menu-select');
+    if(e.target.closest('#btn-cmd-bag')) playNamedSfx('bag-open');
+    if(e.target.closest('#btn-cmd-switch')) playNamedSfx('pokemon-switch');
+  },true);
+
   // Revisión de movimientos: rellena huecos con los desbloqueados de nivel más alto.
   function getPoolFor(pet){
     const pool=typeof getAllPokemonMovePool==='function'?getAllPokemonMovePool(pet.id):[];
