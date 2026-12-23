@@ -1125,6 +1125,9 @@
     <button class="menu-icon-item" onclick="openModal('pokedex')" title="Pokédex 151">
       📖<span class="m-lbl">Pokédex</span><span class="menu-icon-badge" id="dex-count">1</span>
     </button>
+    <button class="menu-icon-item" onclick="PF.openCardDeck()" title="Mi mazo de cartas SV 151">
+      🃏<span class="m-lbl">Mi mazo</span><span class="menu-icon-badge" id="pf-card-count">0</span>
+    </button>
     <button class="menu-icon-item" onclick="openTutorialModal(0)" title="Tutorial del Juego">❓<span class="m-lbl">Tutorial</span></button>
     <button class="menu-icon-item" id="btn-music" onclick="toggleMusic()" title="Silenciar / Activar Música">🎵<span class="m-lbl">Audio</span></button>
     <button class="menu-icon-item" id="btn-next-song" onclick="nextMusicTrack()" title="Cambiar Canción (20 Melodías Kanto)">🎶<span class="m-lbl">Canción</span></button>
@@ -2453,6 +2456,7 @@ function renderGameplaySettings(body,title) {
 
 let state = {
   started: false,
+  tcg151Pending: [],
   selectedTrainer: 'ash',
   unlockedTrainers: ['ash', 'misty', 'brock'],
   money: 45,
@@ -4580,6 +4584,8 @@ function throwBall(ballType) {
           toast(`✨ ¡${KANTO_NAMES_ES[wild.id]} registrado! Ya lo tenías (+${wild.level * 12} 💰 de bonificación).`);
           document.getElementById('combat-msg').textContent = `¡Ya tienes a ${KANTO_NAMES_ES[wild.id]}! Recibiste +${wild.level * 12} 💰.`;
         }
+        // Una carta aleatoria de SV – 151 por cada captura exitosa (puede repetirse).
+        if (window.PF && typeof window.PF.award151Card === "function") window.PF.award151Card(wild.id);
         setTimeout(() => {
           finalizeDefeatedWild(wild, true);
           const capturedId = window.__pfNewCaptureDexId;
@@ -8974,6 +8980,51 @@ requestAnimationFrame(gameLoop);
 #pf-account-panel .pf-avatar.selected{background:#fef08a;border-color:#b45309}
 #pf-account-status{font-size:12px;font-weight:900;min-height:18px}
 </style>
+
+<style>
+#pf-card-deck{position:fixed;inset:0;z-index:10050;background:#000b;display:none;align-items:center;justify-content:center;padding:12px}
+#pf-card-deck .deck-panel{background:#172033;color:#f8fafc;border:2px solid #d6a83e;border-radius:16px;width:min(1100px,100%);max-height:92vh;overflow:auto;padding:16px}
+#pf-card-deck .deck-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#pf-card-deck .deck-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin-top:14px}
+#pf-card-deck .deck-card{background:#263449;border:1px solid #52627a;border-radius:10px;padding:7px;min-width:0}
+#pf-card-deck .deck-card img{width:100%;display:block;border-radius:7px}
+#pf-card-deck .deck-card small{display:block;overflow-wrap:anywhere;color:#cbd5e1;margin-top:5px}
+#pf-card-deck input{max-width:240px;padding:9px;border-radius:7px;border:1px solid #64748b}
+#pf-card-deck button{cursor:pointer;padding:8px 11px;border:0;border-radius:7px;font-weight:800}
+#pf-card-deck .deck-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:12px}
+#pf-card-deck .deck-repeat{color:#facc15;font-weight:900}
+#pf-card-deck .deck-note{color:#cbd5e1;font-size:12px}
+#pf-card-viewer{position:fixed;inset:0;z-index:10100;background:rgba(0,0,0,.94);display:none;align-items:center;justify-content:center;padding:14px}
+#pf-card-viewer .viewer-panel{width:min(620px,100%);max-height:96vh;display:flex;flex-direction:column;align-items:center;gap:10px}
+#pf-card-viewer img{display:block;max-width:100%;max-height:78vh;object-fit:contain;border-radius:12px;box-shadow:0 8px 35px #000}
+#pf-card-viewer .viewer-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#pf-card-viewer button{border:0;border-radius:9px;padding:11px 16px;font-weight:900;cursor:pointer}
+</style>
+<div id="pf-card-deck">
+ <section class="deck-panel">
+  <div class="deck-head">
+   <div><h2 style="margin:0">🃏 Mi mazo · Escarlata y Púrpura – 151</h2><div id="pf-deck-status" class="deck-note">Tus cartas y repetidas. Tocá la imagen para ampliarla y descargarla.</div></div>
+   <button onclick="PF.closeCardDeck()" style="background:#b91c1c;color:white">Cerrar ✕</button>
+  </div>
+  <div class="deck-actions">
+   <input id="pf-card-recipient" maxlength="18" placeholder="Usuario destinatario">
+   <button id="pf-card-transfer" style="background:#d6a83e;color:#211">Pasar carta seleccionada</button>
+   <span id="pf-card-transfer-status" class="deck-note">Elegí una carta para transferirla.</span>
+  </div>
+  <div id="pf-deck-cards" class="deck-cards"></div>
+ </section>
+</div>
+<div id="pf-card-viewer" role="dialog" aria-modal="true" aria-label="Carta ampliada" onclick="if(event.target===this)PF.closeCardViewer()">
+ <div class="viewer-panel">
+  <img id="pf-card-viewer-image" alt="Carta Pokémon ampliada">
+  <div class="viewer-actions">
+   <button id="pf-card-download" style="background:#d6a83e;color:#211">⬇ Descargar imagen original</button>
+   <button onclick="PF.closeCardViewer()" style="background:#b91c1c;color:white">Cerrar ✕</button>
+  </div>
+  <div id="pf-card-viewer-status" class="deck-note"></div>
+ </div>
+</div>
+
 <div id="pf-account-overlay" role="dialog" aria-modal="true" aria-label="Cuenta de PokéForager">
  <section id="pf-account-panel">
   <header><span>👤 Cuenta y perfil PokéForager</span><button class="f-btn f-btn-red" onclick="PF.close()">✕</button></header>
@@ -9005,6 +9056,7 @@ requestAnimationFrame(gameLoop);
  const norm=u=>String(u||'').trim().normalize('NFKC').toLowerCase();
  let client=null, session=null, channel=null, avatarChoice=null, saveTimer=null, presenceTimer=null, cloudRevision=0, saveInFlight=false, saveAgain=false, cloudConflict=false;
  const remotePlayers=new Map();
+ const cardDeckRows=[]; let selectedDeckCardId=null;
  const authView=$('pf-auth-view'), profileView=$('pf-profile-view'), status=$('pf-account-status');
  function say(msg,bad=false){status.textContent=msg;status.style.color=bad?'#b91c1c':'#166534'}
  function ready(){return !!(window.supabase&&cfg.url&&cfg.anonKey&&!cfg.url.includes('TU_'))}
@@ -9061,6 +9113,7 @@ requestAnimationFrame(gameLoop);
    say(local?'Tu partida de este navegador se guardó en tu cuenta.':'Cuenta lista. Tu partida se guardará en esta cuenta.');
   }
   await loadProfile();
+  await syncPendingCards();
   await startPresence();
  }
  async function cloudSaveNow(){
@@ -9165,7 +9218,116 @@ requestAnimationFrame(gameLoop);
   const {error}=await getClient().from('player_profiles').update({avatar_pokemon_id:Number(avatarChoice)}).eq('user_id',session.user.id);
   if(error)say(error.message,true);else say('Avatar actualizado.');
  }
+
+ const CARD_LANGS=['es-mx','es','en'];
+ const CARD_SET_IDS=['sv03.5','sv3pt5'];
+ const CARD_DEX_NAMES=[
+ 'Bulbasaur','Ivysaur','Venusaur','Charmander','Charmeleon','Charizard','Squirtle','Wartortle','Blastoise','Caterpie','Metapod','Butterfree','Weedle','Kakuna','Beedrill','Pidgey','Pidgeotto','Pidgeot','Rattata','Raticate','Spearow','Fearow','Ekans','Arbok','Pikachu','Raichu','Sandshrew','Sandslash','Nidoran♀','Nidorina','Nidoqueen','Nidoran♂','Nidorino','Nidoking','Clefairy','Clefable','Vulpix','Ninetales','Jigglypuff','Wigglytuff','Zubat','Golbat','Oddish','Gloom','Vileplume','Paras','Parasect','Venonat','Venomoth','Diglett','Dugtrio','Meowth','Persian','Psyduck','Golduck','Mankey','Primeape','Growlithe','Arcanine','Poliwag','Poliwhirl','Poliwrath','Abra','Kadabra','Alakazam','Machop','Machoke','Machamp','Bellsprout','Weepinbell','Victreebel','Tentacool','Tentacruel','Geodude','Graveler','Golem','Ponyta','Rapidash','Slowpoke','Slowbro','Magnemite','Magneton',"Farfetch'd",'Doduo','Dodrio','Seel','Dewgong','Grimer','Muk','Shellder','Cloyster','Gastly','Haunter','Gengar','Onix','Drowzee','Hypno','Krabby','Kingler','Voltorb','Electrode','Exeggcute','Exeggutor','Cubone','Marowak','Hitmonlee','Hitmonchan','Lickitung','Koffing','Weezing','Rhyhorn','Rhydon','Chansey','Tangela','Kangaskhan','Horsea','Seadra','Goldeen','Seaking','Staryu','Starmie','Mr. Mime','Scyther','Jynx','Electabuzz','Magmar','Pinsir','Tauros','Magikarp','Gyarados','Lapras','Ditto','Eevee','Vaporeon','Jolteon','Flareon','Porygon','Omanyte','Omastar','Kabuto','Kabutops','Aerodactyl','Snorlax','Articuno','Zapdos','Moltres','Dratini','Dragonair','Dragonite','Mewtwo','Mew'];
+ function cardStatus(msg,bad=false){const el=$('pf-deck-status');if(el){el.textContent=msg;el.style.color=bad?'#fca5a5':'#cbd5e1'}}
+ function updateCardCount(){const el=$('pf-card-count');if(el)el.textContent=String(cardDeckRows.length)}
+ function renderCardDeck(){
+  const grid=$('pf-deck-cards');if(!grid)return;grid.innerHTML='';
+  if(!cardDeckRows.length){grid.textContent='Todavía no tenés cartas. Cada captura exitosa puede darte una carta de SV – 151.';updateCardCount();return}
+  cardDeckRows.forEach(row=>{
+   const d=row.card_data||{};const card=document.createElement('div');card.className='deck-card';
+   card.style.outline=String(selectedDeckCardId)===String(row.id)?'3px solid #facc15':'none';
+   const img=document.createElement('img');img.loading='lazy';img.src=d.image?(d.image+'/low.webp'):'';img.alt=d.name||d.id||'Carta';img.onerror=()=>{if(d.image)img.src=d.image+'/low.png'};img.title='Tocá para ver la carta en pantalla completa';img.style.cursor='zoom-in';img.onclick=(ev)=>{ev.stopPropagation();openCardViewer(d)};
+   const name=document.createElement('b');name.textContent=d.name||'Carta SV 151';
+   const small=document.createElement('small');small.textContent=(d.id||'')+' · '+(d.language||'').toUpperCase();
+   const repeat=document.createElement('div');repeat.className='deck-repeat';repeat.textContent='Copia individual';
+   card.append(img,name,small,repeat);card.onclick=()=>{selectedDeckCardId=row.id;renderCardDeck()};grid.appendChild(card);
+  });
+  updateCardCount();
+ }
+ async function refreshCardDeck(){
+  if(!session){
+   cardDeckRows.splice(0,cardDeckRows.length,...(Array.isArray(state.tcg151Pending)?state.tcg151Pending:[]));
+   cardStatus('Modo local: iniciá sesión para sincronizar estas cartas con tu cuenta.',true);renderCardDeck();return
+  }
+  cardStatus('Cargando tu colección…');
+  const {data,error}=await getClient().from('player_cards').select('id,card_data,created_at').eq('owner_user_id',session.user.id).order('created_at',{ascending:true});
+  if(error){cardStatus('No se pudo cargar el mazo: '+error.message,true);return}
+  cardDeckRows.splice(0,cardDeckRows.length,...(data||[]));renderCardDeck();cardStatus(cardDeckRows.length+' carta(s). Las repetidas se conservan como copias separadas.');
+ }
+ async function award151Card(pokemonId){
+  try{
+   const dexName=CARD_DEX_NAMES[Number(pokemonId)-1]||'Pokémon';
+   let cards=[];
+   // Se consulta la expansión completa SV 151. No se filtra por el Pokémon capturado.
+   for(const lang of CARD_LANGS){
+    for(const setId of CARD_SET_IDS){
+     const url='https://api.tcgdex.net/v2/'+lang+'/cards?id=like:'+setId+'-';
+     const res=await fetch(url);if(!res.ok)continue;
+     const rows=await res.json();
+     if(Array.isArray(rows))cards.push(...rows.filter(c=>c.image&&String(c.id||'').toLowerCase().startsWith(setId+'-')).map(c=>({...c,_lang:lang})));
+    }
+    if(cards.length)break;
+   }
+   const unique=[...new Map(cards.map(c=>[c.id,c])).values()];
+   if(!unique.length)throw new Error('La API no devolvió cartas de la expansión SV 151.');
+   const chosen=unique[Math.floor(Math.random()*unique.length)];
+   const cardData={id:chosen.id,name:chosen.name||'Carta SV 151',image:chosen.image,language:chosen._lang,set:'sv03.5',pokemonId:Number(pokemonId),pokemon:dexName};
+   if(session){
+    const {error}=await getClient().from('player_cards').insert({owner_user_id:session.user.id,card_id:cardData.id,card_data:cardData});
+    if(error)throw error;
+    await refreshCardDeck();
+   }else{
+    state.tcg151Pending=Array.isArray(state.tcg151Pending)?state.tcg151Pending:[];
+    state.tcg151Pending.push({id:'local-'+Date.now()+'-'+Math.random().toString(36).slice(2),card_data:cardData});
+    saveGame();
+    cardDeckRows.push(state.tcg151Pending[state.tcg151Pending.length-1]);renderCardDeck();
+   }
+   toast('🃏 ¡Carta aleatoria SV 151 obtenida!'+(session?' Guardada en tu cuenta.':' Se guardó localmente; iniciá sesión para sincronizarla.'));
+  }catch(e){console.warn('SV151 card drop:',e);toast('⚠️ No se pudo obtener/guardar la carta SV 151. Revisá conexión y Supabase.')}
+ }
+ function openCardViewer(cardData){
+  const viewer=$('pf-card-viewer'),img=$('pf-card-viewer-image'),status=$('pf-card-viewer-status'),download=$('pf-card-download');
+  if(!viewer||!cardData||!cardData.image)return;
+  const original=cardData.image+'/high.webp';
+  img.onerror=()=>{img.onerror=null;img.src=cardData.image+'/high.png'};
+  img.src=original;img.alt=cardData.name||'Carta Pokémon';
+  status.textContent=(cardData.name||'Carta')+' · '+(cardData.id||'');
+  download.onclick=async()=>{
+   status.textContent='Preparando descarga…';
+   try{
+    let response=await fetch(original),extension='webp';
+    if(!response.ok){response=await fetch(cardData.image+'/high.png');extension='png'}
+    if(!response.ok)throw new Error('No se pudo descargar la imagen original.');
+    const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=(String(cardData.id||'carta-sv151').replace(/[^a-z0-9_-]/gi,'_'))+'.'+extension;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    status.textContent='Descarga iniciada.';
+   }catch(e){status.textContent='No se pudo descargar desde el navegador. Abrí la imagen y guardala desde el menú del navegador.';console.warn(e)}
+  };
+  viewer.style.display='flex';
+ }
+ function closeCardViewer(){const viewer=$('pf-card-viewer');if(viewer)viewer.style.display='none'}
+ async function syncPendingCards(){
+  if(!session||!Array.isArray(state.tcg151Pending)||!state.tcg151Pending.length)return;
+  const pending=state.tcg151Pending.slice();
+  const rows=pending.map(x=>({owner_user_id:session.user.id,card_id:x.card_data.id,card_data:x.card_data}));
+  const {error}=await getClient().from('player_cards').insert(rows);
+  if(error){console.warn('Pending SV151 cards:',error);return}
+  state.tcg151Pending=[];saveGame();
+ }
+ async function transferSelectedCard(){
+  const username=String($('pf-card-recipient').value||'').trim();
+  const status=$('pf-card-transfer-status');
+  if(!session){status.textContent='Iniciá sesión para transferir.';return}
+  if(!selectedDeckCardId){status.textContent='Primero seleccioná una carta.';return}
+  if(!/^[a-z0-9_]{3,18}$/i.test(username)){status.textContent='Ingresá un usuario válido (3 a 18 caracteres).';return}
+  status.textContent='Transfiriendo…';
+  const {data,error}=await getClient().rpc('transfer_sv151_card',{p_card_id:selectedDeckCardId,p_to_username:username});
+  if(error){status.textContent='No se pudo transferir: '+error.message;return}
+  if(!data||data.ok!==true){status.textContent=data?.message||'No se pudo completar la transferencia.';return}
+  selectedDeckCardId=null;status.textContent='¡Carta enviada a '+username+'!';
+  await refreshCardDeck();
+ }
+ function openCardDeck(){ $('pf-card-deck').style.display='flex';selectedDeckCardId=null;refreshCardDeck().catch(e=>cardStatus(e.message,true)); }
+ function closeCardDeck(){ $('pf-card-deck').style.display='none'; }
+
  async function init(){
+  $('pf-card-transfer').onclick=transferSelectedCard;
   $('pf-login').onclick=login;$('pf-register').onclick=register;$('pf-logout').onclick=logout;$('pf-save-avatar').onclick=saveAvatar;
   $('pf-use-cloud').onclick=()=>resolveConflict(true);$('pf-keep-local').onclick=()=>resolveConflict(false);
   const old=window.saveGame;
@@ -9178,6 +9340,11 @@ requestAnimationFrame(gameLoop);
  }
  window.PF={
   open,
+  openCardDeck,
+  closeCardDeck,
+  openCardViewer,
+  closeCardViewer,
+  award151Card,
   close(){ $('pf-account-overlay').style.display='none'},
   remotePlayers,
   // Identificador estable de la isla ocupada para filtrar la presencia remota.
