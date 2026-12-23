@@ -4144,29 +4144,175 @@ function playMoveTypeAnimation(moveType, direction = 'to-enemy', moveKey = null)
   const layer = document.getElementById('rf-vfx-layer');
   if (!layer) return;
   if (moveKey) fetchPokeApiMoveAnimData(moveKey).catch(() => {});
-  const apiCached = moveKey ? POKEAPI_MOVE_FX_CACHE[moveKey] : null;
-  const finalType = (apiCached && apiCached.typeEs) || moveType;
 
-  const cfg = getMoveVfxConfig(finalType);
+  // Reacciones inspiradas en el visor Rojo Fuego: el efecto se dibuja
+  // directamente sobre el Pokémon que recibe el movimiento.
+  const typeKey = String(moveType || 'Normal').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const palettes = {
+    fuego:['#f85838','#f89038','#fff088'], agua:['#3868c8','#6890f0','#c8f8ff'],
+    planta:['#388838','#78c850','#d8ff98'], electrico:['#c88810','#f8d030','#fff8a8'],
+    hielo:['#58a8c8','#98d8d8','#efffff'], roca:['#786828','#b8a038','#ead8a0'],
+    tierra:['#78603a','#b88a50','#f0d0a0'], veneno:['#682068','#a040a0','#e8a8e8'],
+    psiquico:['#b82858','#f85888','#ffd0e0'], fantasma:['#403060','#705898','#c8b0f0'],
+    bicho:['#687810','#a8b820','#e8f888'], volador:['#6858b8','#a890f0','#e0d8ff'],
+    dragon:['#3818a8','#7038f8','#c8a8ff'], lucha:['#781810','#c03028','#ffd0a0'],
+    normal:['#787870','#c8c8c0','#ffffff'], hada:['#b85898','#f0a8d8','#ffe8f8'],
+    siniestro:['#282038','#584870','#b8a8c8'], acero:['#687888','#a8b8c8','#f0f8ff'],
+    status:['#585878','#a8a8c8','#f0f0ff'], heal:['#289848','#68e888','#d8ffe0']
+  };
+  const aliases = {'electrico':'electrico','psiquico':'psiquico','fantasma':'fantasma','volador':'volador','dragon':'dragon','lucha':'lucha','hada':'hada','siniestro':'siniestro','acero':'acero'};
+  const key = aliases[typeKey] || (palettes[typeKey] ? typeKey : 'normal');
+  const pal = palettes[key];
+  const target = document.getElementById(direction === 'to-player' ? 'combat-player-sprite' : 'enemy-sprite');
+  if (!target || !target.getBoundingClientRect().width) return;
 
-  const flash = document.createElement('div');
-  flash.className = 'rf-screen-flash';
-  flash.style.background = cfg.flash;
-  layer.appendChild(flash);
-  setTimeout(() => flash.remove(), 380);
+  const layerRect = layer.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const canvasFx = document.createElement('canvas');
+  canvasFx.className = 'rf-pokemon-type-reaction';
+  canvasFx.style.cssText = `position:absolute;pointer-events:none;z-index:18;left:${targetRect.left-layerRect.left-12}px;top:${targetRect.top-layerRect.top-12}px;width:${targetRect.width+24}px;height:${targetRect.height+24}px;`;
+  canvasFx.width = Math.max(1, Math.round((targetRect.width+24) * (window.devicePixelRatio||1)));
+  canvasFx.height = Math.max(1, Math.round((targetRect.height+24) * (window.devicePixelRatio||1)));
+  layer.appendChild(canvasFx);
+  const c = canvasFx.getContext('2d');
+  const dpr = window.devicePixelRatio||1;
+  c.scale(dpr,dpr);
+  const w=targetRect.width+24, h=targetRect.height+24, cx=w/2, cy=h/2;
+  const started=performance.now(), duration=1050;
+  const slug=String(moveKey||'').toLowerCase();
+  const archetype = /beam|ray|laser|hyper-beam|solar-beam|ice-beam|bubble-beam/.test(slug) ? 'beam'
+    : /quake|earthquake|magnitude|rock-slide|bulldoze/.test(slug) ? 'quake'
+    : /slash|cut|claw|fury-swipes|leaf-blade/.test(slug) ? 'slash'
+    : /punch|kick|tackle|body-slam|headbutt|bite|fang/.test(slug) ? 'impact'
+    : /drain|absorb|leech/.test(slug) ? 'drain'
+    : /protect|guard|barrier|reflect|light-screen/.test(slug) ? 'shield'
+    : /heal|recover|soft-boiled|rest/.test(slug) ? 'heal' : 'element';
+  // Movimientos emblemáticos: cada uno recibe una silueta propia además del efecto elemental.
+  const signature = /^(flamethrower|fire-blast|fire-spin|ember|overheat|heat-wave)$/.test(slug) ? 'flamethrower'
+    : /^(hydro-pump|water-gun|surf|whirlpool|waterfall)$/.test(slug) ? 'hydro'
+    : /^(thunderbolt|thunder|thunder-shock|thunder-wave|zap-cannon)$/.test(slug) ? 'thunder'
+    : /^(solar-beam|solar-blade|hyper-beam|giga-impact|psybeam|ice-beam|signal-beam)$/.test(slug) ? 'beam'
+    : /^(vine-whip|power-whip|razor-leaf|leaf-storm|petal-dance)$/.test(slug) ? 'vines'
+    : /^(ice-shard|ice-punch|blizzard|powder-snow|aurora-beam)$/.test(slug) ? 'ice'
+    : /^(shadow-ball|dark-pulse|aura-sphere|energy-ball|moonblast)$/.test(slug) ? 'orb'
+    : /^(psychic|psyshock|confusion|zen-headbutt)$/.test(slug) ? 'psychic'
+    : /^(earthquake|magnitude|bulldoze|stomping-tantrum|rock-slide|stone-edge)$/.test(slug) ? 'quake'
+    : /^(swift|air-slash|gust|hurricane|wing-attack)$/.test(slug) ? 'wind'
+    : /^(slash|night-slash|x-scissor|cross-poison|fury-swipes|scratch|cut)$/.test(slug) ? 'slashes'
+    : /^(close-combat|mach-punch|dynamic-punch|brick-break|mega-punch|double-kick)$/.test(slug) ? 'impact' : null;
+  const particles = Array.from({length:18},(_,i)=>({a:(Math.PI*2*i)/18, r:0.25+(i%5)*0.13, s:2+(i%4)*1.5, phase:(i%6)/6}));
 
-  cfg.icons.forEach((emoji, idx) => {
-    setTimeout(() => {
-      const el = document.createElement('div');
-      el.className = `rf-move-fx ${direction}`;
-      el.textContent = '';
-      el.style.width='13px'; el.style.height='13px'; el.style.background=cfg.color; el.style.border='3px solid #172033'; el.style.borderRadius='1px'; el.style.boxShadow='0 0 0 3px rgba(255,255,255,.55)';
-      el.style.marginLeft = `${(idx - 1) * 18}px`;
-      el.style.marginTop = `${(idx - 1) * -12}px`;
-      layer.appendChild(el);
-      setTimeout(() => el.remove(), 600);
-    }, idx * 75);
-  });
+  function frame(now) {
+    if (!canvasFx.isConnected) return;
+    const t=Math.min(1,(now-started)/duration), fade=Math.sin(t*Math.PI);
+    c.clearRect(0,0,w,h);
+    c.save();
+    if (key==='fuego') {
+      const g=c.createRadialGradient(cx,cy,3,cx,cy,Math.min(w,h)*.48);
+      g.addColorStop(0,`rgba(255,210,70,${.34*fade})`);g.addColorStop(.65,`rgba(248,90,35,${.26*fade})`);g.addColorStop(1,'rgba(248,80,40,0)');
+      c.fillStyle=g;c.fillRect(0,0,w,h);
+      for(let i=0;i<9;i++){const p=(t*1.5+i/9)%1,x=cx+Math.sin(i*2+t*13)*w*.28,y=h-p*h*.92;
+        c.globalAlpha=(1-p)*.8*fade;c.fillStyle=i%2?pal[0]:pal[1];c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x+12,y-20,x,y-38);c.quadraticCurveTo(x-13,y-18,x,y);c.fill();}
+    } else if(key==='electrico') {
+      if(Math.floor(t*18)%2===0){c.fillStyle=`rgba(255,238,100,${.2*fade})`;c.fillRect(4,4,w-8,h-8);}
+      for(let b=0;b<4;b++){c.globalAlpha=.9*fade;c.strokeStyle=b%2?pal[2]:pal[1];c.lineWidth=2.5;c.beginPath();let x=cx+(b-1.5)*w*.17;c.moveTo(x,4);
+        for(let j=1;j<7;j++){x+=(Math.sin(j*8+b*4+t*30)*w*.12);c.lineTo(x,j*h/7);}c.stroke();}
+    } else if(key==='agua') {
+      c.fillStyle=`rgba(70,150,245,${.2*fade})`;c.beginPath();c.ellipse(cx,cy,w*.35,h*.38,0,0,Math.PI*2);c.fill();
+      particles.forEach(p=>{let y=((t*1.2+p.phase)%1)*h;c.globalAlpha=.8*fade;c.strokeStyle=pal[2];c.lineWidth=2;c.beginPath();c.arc(cx+Math.sin(p.a)*w*.32,y,3+p.s,0,Math.PI*2);c.stroke();});
+    } else if(key==='hielo') {
+      c.fillStyle=`rgba(170,238,255,${.3*fade})`;c.fillRect(8,8,w-16,h-16);c.strokeStyle=pal[2];c.lineWidth=2;
+      for(let i=0;i<8;i++){let x=12+(i*37%(w-24)),y=12+(i*29%(h-24));c.globalAlpha=fade;c.beginPath();c.moveTo(x-7,y);c.lineTo(x+7,y);c.moveTo(x,y-9);c.lineTo(x,y+9);c.moveTo(x-5,y-6);c.lineTo(x+5,y+6);c.stroke();}
+    } else if(key==='veneno') {
+      for(let i=0;i<10;i++){let p=(t+i/10)%1,x=cx+Math.sin(i*3+t*5)*w*.34,y=h-p*h*.85;c.globalAlpha=(1-p)*fade;c.fillStyle=pal[1];c.beginPath();c.arc(x,y,3+(i%3)*2,0,Math.PI*2);c.fill();c.strokeStyle=pal[2];c.stroke();}
+    } else if(key==='planta'||key==='bicho') {
+      for(let i=0;i<12;i++){let p=(t*1.1+i/12)%1,x=cx+Math.sin(i*4+t*5)*w*.4,y=h-p*h;c.save();c.translate(x,y);c.rotate(t*5+i);c.globalAlpha=(1-p)*fade;c.fillStyle=i%2?pal[1]:pal[2];c.beginPath();c.ellipse(0,0,4,9,0,0,Math.PI*2);c.fill();c.restore();}
+    } else if(key==='psiquico'||key==='dragon'||key==='hada') {
+      c.strokeStyle=pal[1];c.lineWidth=3;c.globalAlpha=.8*fade;
+      for(let i=0;i<3;i++){c.beginPath();c.ellipse(cx,cy,10+t*w*.42+i*5,8+t*h*.42+i*4,t*3+i,0,Math.PI*2);c.stroke();}
+    } else if(key==='fantasma'||key==='siniestro') {
+      c.fillStyle=`rgba(70,45,100,${.2*fade})`;c.beginPath();c.ellipse(cx,cy,w*.4,h*.4,0,0,Math.PI*2);c.fill();
+      for(let i=0;i<7;i++){c.globalAlpha=.25*fade;c.fillStyle=pal[1];c.beginPath();c.arc(cx+Math.sin(t*5+i)*w*.3,cy+Math.cos(t*4+i)*h*.3,8+i%3*4,0,Math.PI*2);c.fill();}
+    } else if(key==='roca'||key==='tierra') {
+      for(let i=0;i<12;i++){let a=i*Math.PI/6+t*2,r=(.12+t*.42)*Math.min(w,h);c.globalAlpha=(1-t)*fade;c.fillStyle=i%2?pal[1]:pal[2];c.fillRect(cx+Math.cos(a)*r-3,cy+Math.sin(a)*r-3,6,6);}
+    } else if(key==='volador') {
+      c.strokeStyle=pal[2];c.lineWidth=3;c.globalAlpha=.8*fade;
+      for(let i=0;i<5;i++){c.beginPath();c.ellipse(cx,cy,12+t*w*.4,i*4+8+t*h*.2,0,0,Math.PI*2);c.stroke();}
+    } else if(key==='lucha'||key==='normal'||key==='acero') {
+      c.globalAlpha=.75*fade;c.strokeStyle=pal[2];c.lineWidth=4;
+      for(let i=0;i<3;i++){c.beginPath();c.arc(cx,cy,10+t*55+i*9,0,Math.PI*2);c.stroke();}
+    }
+    // Animación característica del movimiento: chorros, haces, orbes, látigos y ráfagas.
+    if (signature) {
+      c.save();
+      const pulse = .55 + .45 * Math.sin(t * Math.PI * 12);
+      if (signature === 'flamethrower') {
+        // Lanzallamas: corriente continua de fuego con lenguas y brasas.
+        for (let i=0;i<7;i++) {
+          const p=(t*1.35+i/7)%1, x=cx + Math.sin(t*18+i*1.7)*w*.12 + (p-.5)*w*.16;
+          const y=cy + Math.cos(t*13+i)*h*.12;
+          c.globalAlpha=(1-p*.48)*fade; c.fillStyle=i%3===0?'#fff4a3':(i%2?'#ff542e':'#ffb52e');
+          c.beginPath(); c.ellipse(x,y,5+p*10,12+p*15,Math.sin(t*9+i)*.35,0,Math.PI*2); c.fill();
+        }
+        c.globalAlpha=.7*fade; c.strokeStyle='#fff1a8'; c.lineWidth=5; c.lineCap='round'; c.beginPath();
+        c.moveTo(cx-w*.46,cy+h*.08); c.quadraticCurveTo(cx,cy-h*.2,cx+w*.43,cy+h*.02); c.stroke();
+      } else if (signature === 'hydro') {
+        // Hidrobomba / Pistola Agua: chorro azul presurizado y salpicaduras.
+        c.globalAlpha=.8*fade; c.lineCap='round'; c.strokeStyle='#d9fbff'; c.lineWidth=12;
+        c.beginPath(); c.moveTo(cx-w*.48,cy+h*.12); c.bezierCurveTo(cx-w*.12,cy-h*.2,cx+w*.12,cy+h*.2,cx+w*.48,cy-h*.02); c.stroke();
+        c.strokeStyle='#3998ff'; c.lineWidth=22; c.globalAlpha=.42*fade; c.stroke();
+        for(let i=0;i<18;i++){const p=(i/18+t*1.8)%1,x=cx+(p-.5)*w*.95,y=cy+Math.sin(i*7+t*18)*h*.22;c.globalAlpha=(1-p)*fade;c.fillStyle=i%2?'#b9f7ff':'#398eff';c.beginPath();c.arc(x,y,2+(i%4)*1.5,0,Math.PI*2);c.fill();}
+      } else if (signature === 'thunder') {
+        // Rayo: descarga ramificada que parpadea alrededor del objetivo.
+        for(let b=0;b<5;b++){c.globalAlpha=(.55+.4*(b%2))*fade;c.strokeStyle=b%2?'#fffbd0':'#ffd52e';c.lineWidth=b===0?5:2.5;c.beginPath();let x=cx+(b-2)*w*.13,y=0;c.moveTo(x,y);for(let j=1;j<8;j++){x+=(Math.sin(j*12+b*5+t*28))*w*.105;y=j*h/8;c.lineTo(x,y);}c.stroke();}
+        c.globalAlpha=.22*pulse*fade;c.fillStyle='#fff36b';c.fillRect(0,0,w,h);
+      } else if (signature === 'beam') {
+        // Haces concentrados, con núcleo blanco y halo del tipo.
+        const yy=cy+Math.sin(t*10)*h*.035;c.globalAlpha=.22*fade;c.strokeStyle=pal[1];c.lineWidth=28;c.beginPath();c.moveTo(0,yy);c.lineTo(w,yy);c.stroke();
+        c.globalAlpha=.95*fade;c.strokeStyle=pal[2];c.lineWidth=8;c.beginPath();c.moveTo(0,yy);c.lineTo(w,yy);c.stroke();
+        c.globalAlpha=fade;c.strokeStyle='#ffffff';c.lineWidth=2.5;c.beginPath();c.moveTo(0,yy);c.lineTo(w,yy);c.stroke();
+      } else if (signature === 'vines') {
+        // Látigos vegetales que se enrollan y golpean.
+        for(let b=0;b<3;b++){c.globalAlpha=.9*fade;c.strokeStyle=b%2?'#8bd34c':'#398b42';c.lineWidth=5;c.lineCap='round';c.beginPath();c.moveTo(0,cy+(b-1)*h*.2);c.bezierCurveTo(w*.28,cy-h*.48+(b*8),w*.58,cy+h*.5-(b*8),w,cy+(b-1)*h*.12);c.stroke();
+          for(let q=1;q<5;q++){const x=w*q/5,y=cy+Math.sin(q*2+t*8+b)*h*.18;c.beginPath();c.ellipse(x,y,4,9,t*3+b,0,Math.PI*2);c.fillStyle='#a9e65b';c.fill();}}
+      } else if (signature === 'ice') {
+        // Fragmentos de hielo que convergen sobre el Pokémon.
+        for(let i=0;i<12;i++){const a=i*Math.PI/6+t*1.2,r=(.18+(1-t)*.42)*Math.min(w,h);const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r;c.globalAlpha=fade;c.fillStyle=i%2?'#bffaff':'#efffff';c.beginPath();c.moveTo(x,y-10);c.lineTo(x+5,y+5);c.lineTo(x-5,y+5);c.closePath();c.fill();}
+        c.globalAlpha=.28*fade;c.fillStyle='#9beaff';c.fillRect(0,0,w,h);
+      } else if (signature === 'orb') {
+        // Orbe de energía con núcleo, anillos y pequeñas motas orbitales.
+        const r=Math.min(w,h)*(.12+.08*Math.sin(t*Math.PI));const grad=c.createRadialGradient(cx-r*.25,cy-r*.25,2,cx,cy,r*1.8);grad.addColorStop(0,'#ffffff');grad.addColorStop(.35,pal[2]);grad.addColorStop(1,pal[0]);
+        c.globalAlpha=.9*fade;c.fillStyle=grad;c.beginPath();c.arc(cx,cy,r*1.8,0,Math.PI*2);c.fill();
+        c.strokeStyle=pal[2];c.lineWidth=3;c.beginPath();c.ellipse(cx,cy,r*2.4,r*.8,t*5,0,Math.PI*2);c.stroke();
+        for(let i=0;i<8;i++){const a=t*8+i*Math.PI/4;c.fillStyle='#fff';c.beginPath();c.arc(cx+Math.cos(a)*r*2.5,cy+Math.sin(a)*r*1.3,2.5,0,Math.PI*2);c.fill();}
+      } else if (signature === 'psychic') {
+        // Ondas psíquicas concéntricas y distorsión visual.
+        for(let i=0;i<4;i++){c.globalAlpha=(1-i*.16)*fade;c.strokeStyle=i%2?'#ff9bd1':'#fff0fa';c.lineWidth=3;c.beginPath();c.ellipse(cx,cy,10+t*w*.55+i*5,8+t*h*.5+i*4,Math.sin(t*5+i)*.25,0,Math.PI*2);c.stroke();}
+        c.globalAlpha=.18*pulse*fade;c.fillStyle='#e85aa7';c.fillRect(0,cy-h*.12,w,h*.24);
+      } else if (signature === 'quake') {
+        // Rocas que saltan desde abajo y ondas de impacto.
+        for(let i=0;i<10;i++){const p=(t*1.2+i/10)%1,x=(i*37%Math.max(1,w-10))+5,y=h-p*h*.9;c.globalAlpha=(1-p)*fade;c.fillStyle=i%2?'#b99a62':'#756044';c.beginPath();c.moveTo(x,y-8);c.lineTo(x+7,y+4);c.lineTo(x-6,y+5);c.closePath();c.fill();}
+        c.globalAlpha=.8*fade;c.strokeStyle='#e8d3a2';c.lineWidth=3;c.beginPath();c.ellipse(cx,cy+h*.2,w*(.12+t*.42),h*(.06+t*.18),0,0,Math.PI*2);c.stroke();
+      } else if (signature === 'wind') {
+        for(let i=0;i<7;i++){const y=h*(i+1)/8+Math.sin(t*8+i)*8;c.globalAlpha=.75*fade;c.strokeStyle=pal[2];c.lineWidth=2.5;c.beginPath();c.moveTo(-5,y);c.bezierCurveTo(w*.25,y-18,w*.65,y+18,w+5,y-8);c.stroke();}
+      } else if (signature === 'slashes') {
+        for(let i=0;i<3;i++){const off=i*10;c.globalAlpha=.9*fade;c.strokeStyle=i%2?'#fff':'#ffd98a';c.lineWidth=5-i;c.beginPath();c.moveTo(w*.12, h*(.72-i*.13));c.lineTo(w*.88,h*(.2+i*.12));c.stroke();}
+      } else if (signature === 'impact') {
+        c.globalAlpha=.8*fade;c.strokeStyle='#fff2bd';c.lineWidth=5;c.beginPath();c.arc(cx,cy,8+t*Math.min(w,h)*.52,0,Math.PI*2);c.stroke();
+        for(let i=0;i<8;i++){const a=i*Math.PI/4;c.beginPath();c.moveTo(cx+Math.cos(a)*12,cy+Math.sin(a)*12);c.lineTo(cx+Math.cos(a)*34,cy+Math.sin(a)*34);c.stroke();}
+      }
+      c.restore();
+    }
+    // Refuerzo por categoría visual del movimiento.
+    if(archetype==='beam'){c.globalAlpha=.8*fade;c.strokeStyle=pal[2];c.lineWidth=5;c.beginPath();c.moveTo(0,cy);c.lineTo(w,cy);c.stroke();}
+    if(archetype==='slash'){c.globalAlpha=.9*fade;c.strokeStyle=pal[2];c.lineWidth=4;c.beginPath();c.moveTo(w*.15,h*.75);c.lineTo(w*.85,h*.2);c.stroke();}
+    if(archetype==='impact'||archetype==='quake'){c.globalAlpha=.8*fade;c.strokeStyle=pal[2];c.lineWidth=3;c.beginPath();c.arc(cx,cy,10+t*Math.min(w,h)*.48,0,Math.PI*2);c.stroke();}
+    if(archetype==='shield'){c.globalAlpha=.75*fade;c.strokeStyle=pal[2];c.lineWidth=4;c.beginPath();c.ellipse(cx,cy,w*.38,h*.44,0,0,Math.PI*2);c.stroke();}
+    if(archetype==='heal'||archetype==='drain'){for(let i=0;i<8;i++){let p=(t+i/8)%1;c.globalAlpha=(1-p)*fade;c.fillStyle=archetype==='heal'?'#75f09a':pal[1];c.beginPath();c.arc(cx+Math.sin(i*2)*w*.3, h-p*h,4,0,Math.PI*2);c.fill();}}
+    c.restore();
+    if(t<1) requestAnimationFrame(frame); else canvasFx.remove();
+  }
+  requestAnimationFrame(frame);
 }
 
 function setCombatSubmenu(mode) {
@@ -8729,154 +8875,9 @@ requestAnimationFrame(gameLoop);
 
 
 <script>
-/* ========================================================================
-   POKÉFORAGER AUDIO HUB + REVISIÓN RÁPIDA DE 4 MOVIMIENTOS
-   Los archivos se cargan desde /audio. Si faltan, el juego sigue funcionando
-   con los tonos originales y no genera errores.
-   ======================================================================== */
+/* Audio externo desactivado: no solicitar MP3 que no existen en el repositorio. */
 (() => {
   'use strict';
-  const AUDIO_ROOT = 'audio/';
-  const audioState = { music:null, sfx:null, context:'islands', lastPokemonCry:0, muted:false, lastTrack:'' };
-  const $ = id => document.getElementById(id);
-  const musicFiles = {
-    islands: ['music/islands/island-01.mp3','music/islands/island-02.mp3','music/islands/island-03.mp3','music/islands/island-04.mp3','music/islands/island-05.mp3','music/islands/island-06.mp3'],
-    wild: ['music/battles/wild-pokemon.mp3'],
-    rare: ['music/battles/rare-pokemon.mp3'],
-    rocket: ['music/events/team-rocket.mp3'],
-    trainer: ['music/events/trainer-challenge.mp3'],
-    gym: ['music/events/gym-challenge.mp3'],
-    fishing: ['music/events/fishing.mp3'],
-    character: ['music/events/character-selection.mp3']
-  };
-  function audioPath(path){ return AUDIO_ROOT + String(path).replace(/^\/+/, ''); }
-  function stopExternalMusic(){
-    if(audioState.music){ audioState.music.pause(); audioState.music.currentTime=0; }
-    audioState.lastTrack=''; window.pfExternalMusicPlaying=false;
-  }
-  function playMusicContext(context, variant=0){
-    if(!window.musicEnabled && typeof musicEnabled!=='undefined' && !musicEnabled) return;
-    const files=musicFiles[context] || musicFiles.islands;
-    const index=context==='islands' ? Math.abs(Number(variant)||0)%files.length : 0;
-    const path=files[index];
-    if(!path || audioState.lastTrack===path && audioState.music && !audioState.music.paused) return;
-    if(!audioState.music){ audioState.music=new Audio(); audioState.music.loop=true; audioState.music.volume=.38; }
-    audioState.music.pause(); audioState.music.src=audioPath(path); audioState.music.currentTime=0;
-    audioState.music.oncanplay=()=>{ if(!audioState.muted){ audioState.music.play().then(()=>{window.pfExternalMusicPlaying=true;}).catch(()=>{window.pfExternalMusicPlaying=false;}); } };
-    audioState.music.onerror=()=>{ window.pfExternalMusicPlaying=false; audioState.lastTrack=''; };
-    audioState.lastTrack=path; audioState.context=context; audioState.music.load();
-  }
-  function playSfxFile(path, volume=.65){
-    if(audioState.muted) return;
-    try{
-      if(!audioState.sfx) audioState.sfx=new Audio();
-      const a=audioState.sfx.cloneNode(); a.src=audioPath(path); a.volume=volume;
-      a.play().catch(()=>{});
-    }catch(_){ }
-  }
-  function playPokemonCry(id){
-    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
-    playSfxFile(`pokemon/cries/${n}.mp3`,.55);
-    audioState.lastPokemonCry=Number(id)||0;
-  }
-  function playPokemonOnomatopoeia(id){
-    const n=String(Math.max(1,Math.min(151,Number(id)||1))).padStart(3,'0');
-    playSfxFile(`pokemon/onomatopeyas/${n}.mp3`,.72);
-  }
-  function playNamedSfx(name){ playSfxFile(`sfx/${name}.mp3`); }
-  window.pfPlayMusicContext=playMusicContext;
-  window.pfPlaySfx=playNamedSfx;
-  window.pfPlayPokemonCry=playPokemonCry;
-  window.pfPlayPokemonOnomatopoeia=playPokemonOnomatopoeia;
-  window.pfAudioFolders={
-    music:'audio/music/', pokemonCries:'audio/pokemon/cries/', pokemonOnomatopoeias:'audio/pokemon/onomatopeyas/',
-    characters:'audio/characters/', sfx:'audio/sfx/'
-  };
-
-  // Audio global: permite silenciar tanto archivos como música sintetizada.
-  const oldToggleMusic=window.toggleMusic;
-  window.toggleMusic=function(){
-    if(audioState.music){
-      audioState.muted=!audioState.muted;
-      if(audioState.muted){audioState.music.pause();window.pfExternalMusicPlaying=false;}
-      else if(audioState.music.src){audioState.music.play().then(()=>window.pfExternalMusicPlaying=true).catch(()=>{});}
-      const b=$('btn-music'); if(b) b.innerHTML=`${audioState.muted?'🔇':'🎵'}<span class="m-lbl">Audio</span>`;
-      if(typeof toast==='function') toast(audioState.muted?'🔇 Audio silenciado':'🎵 Audio activado');
-      if(typeof musicEnabled!=='undefined') musicEnabled=!audioState.muted;
-    } else if(oldToggleMusic) oldToggleMusic();
-  };
-  const oldNextMusic=window.nextMusicTrack;
-  window.nextMusicTrack=function(){
-    const ctx=audioState.context||'islands';
-    if(ctx==='islands'){
-      const current=musicFiles.islands.indexOf(audioState.lastTrack);
-      playMusicContext('islands',(current+1+musicFiles.islands.length)%musicFiles.islands.length);
-      if(typeof toast==='function') toast('🎶 Cambiando música de isla');
-    } else if(oldNextMusic) oldNextMusic();
-  };
-
-  // Efectos por acción: fallan silenciosamente y conservan el sonido original como respaldo.
-  const oldStartCombat=window.startCombat;
-  if(typeof oldStartCombat==='function') window.startCombat=function(wild){
-    const result=oldStartCombat.apply(this,arguments);
-    let ctx='wild';
-    if(wild?.isGymLeader) ctx='gym';
-    else if(wild?.isRocket || wild?.teamRocket || /rocket/i.test(wild?.trainerName||'')) ctx='rocket';
-    else if(wild?.isTrainerBattle) ctx='trainer';
-    else if(wild?.isLegendary || wild?.isRare || wild?.shiny || wild?.rarity==='rare') ctx='rare';
-    playMusicContext(ctx);
-    playNamedSfx('battle-start');
-    return result;
-  };
-  const oldEndCombat=window.endCombat;
-  if(typeof oldEndCombat==='function') window.endCombat=function(){
-    const r=oldEndCombat.apply(this,arguments); playNamedSfx('battle-end');
-    setTimeout(()=>{if(!(typeof activeCombat!=='undefined' && activeCombat)) playMusicContext('islands',getIslandMusicIndex());},250); return r;
-  };
-  function getIslandMusicIndex(){
-    try{
-      const x=state.player.x,y=state.player.y;
-      let nearest=0,best=Infinity;
-      (state.islands||[]).forEach((isl,i)=>{const d=Math.hypot((isl.gx*STEP)-x,(isl.gy*STEP)-y);if(d<best){best=d;nearest=i;}});
-      return nearest;
-    }catch(_){return 0;}
-  }
-  const oldFishing=window.startFishingMinigame;
-  if(typeof oldFishing==='function') window.startFishingMinigame=function(){const r=oldFishing.apply(this,arguments);playMusicContext('fishing');playNamedSfx('fishing-bite');return r;};
-  const oldCancelFishing=window.cancelFishing;
-  if(typeof oldCancelFishing==='function') window.cancelFishing=function(){const r=oldCancelFishing.apply(this,arguments);if(!(typeof activeCombat!=='undefined'&&activeCombat))playMusicContext('islands',getIslandMusicIndex());return r;};
-  const oldRocket=window.triggerTeamRocketEvent;
-  if(typeof oldRocket==='function') window.triggerTeamRocketEvent=function(){const r=oldRocket.apply(this,arguments);playMusicContext('rocket');playNamedSfx('rocket-arrive');return r;};
-
-  // Refuerza efectos ya existentes con archivos externos opcionales.
-  ['playSfxHit','playSfxPickup','playSfxAttack'].forEach((name)=>{
-    const original=window[name]; if(typeof original!=='function')return;
-    window[name]=function(){ const result=original.apply(this,arguments); playNamedSfx(name==='playSfxHit'?'pokemon-hit':name==='playSfxPickup'?'item-pickup':'pokemon-attack'); return result; };
-  });
-  const oldExecuteMove=window.executePlayerMove;
-  if(typeof oldExecuteMove==='function') window.executePlayerMove=function(){playNamedSfx('pokemon-attack');return oldExecuteMove.apply(this,arguments);};
-
-  // 151 Pokémon: el HUD reproduce el grito al primer toque y onomatopeya al segundo.
-  const hud=$('active-pet-hud');
-  if(hud) hud.addEventListener('click',()=>{
-    const pet=typeof getActivePet==='function'?getActivePet():null;
-    if(!pet)return;
-    if((pet.clickCount||0)===1) playPokemonCry(pet.id);
-    else if((pet.clickCount||0)===2) playPokemonOnomatopoeia(pet.id);
-  },true);
-
-  // Selección de protagonista: audio opcional por clave de personaje.
-  document.addEventListener('click',e=>{
-    const card=e.target.closest('.trainer-card.selected, .trainer-card, .starter-card');
-    if(card){
-      if(card.classList.contains('starter-card')) playSfxFile('sfx/pokemon-select.mp3',.7);
-      else { const key=(card.dataset.trainer||card.dataset.id||card.textContent||'').toLowerCase(); const slug=key.includes('misty')?'misty':key.includes('brock')?'brock':'ash'; playSfxFile(`characters/${slug}-select.mp3`,.7); }
-    }
-    if(e.target.closest('#btn-cmd-fight')) playNamedSfx('menu-select');
-    if(e.target.closest('#btn-cmd-bag')) playNamedSfx('bag-open');
-    if(e.target.closest('#btn-cmd-switch')) playNamedSfx('pokemon-switch');
-  },true);
-
   // Revisión de movimientos: rellena huecos con los desbloqueados de nivel más alto.
   function getPoolFor(pet){
     const pool=typeof getAllPokemonMovePool==='function'?getAllPokemonMovePool(pet.id):[];
@@ -9351,6 +9352,100 @@ requestAnimationFrame(gameLoop);
   currentIslandKey(){ return nearestIslandKey(Number(state.player.x)||0, Number(state.player.y)||0); }
  };
  init();
+})();
+</script>
+
+
+<!-- PokéForager: gritos originales de Pokémon en combate (PokéAPI Cries) -->
+<style>
+#pf-cries-toggle{position:absolute;right:10px;top:8px;z-index:20;border:2px solid #172033;border-radius:9px;background:#fff7d6;color:#172033;font-weight:900;padding:6px 10px;font-size:12px;box-shadow:0 2px 0 #172033}
+.rf-console-inner{position:relative;padding-top:34px!important}
+@media(max-width:520px){#pf-cries-toggle{top:5px;right:5px;padding:5px 7px;font-size:11px}}
+</style>
+<script id="pokeforager-pokemon-cries">
+(() => {
+  'use strict';
+  const PREF='pokeforager_pokemon_cries_muted_v1';
+  let muted=false, currentAudio=null;
+  const cryUrlCache=new Map();
+  try{muted=localStorage.getItem(PREF)==='1'}catch(_){}
+  const getBtn=()=>document.getElementById('pf-cries-toggle');
+  function updateButton(){
+    const b=getBtn(); if(!b)return;
+    b.textContent=muted?'🔇 Gritos: OFF':'🔊 Gritos: ON';
+    b.setAttribute('aria-pressed',String(!muted));
+    b.title=muted?'Activar gritos Pokémon':'Silenciar gritos Pokémon';
+  }
+  function stopCry(){if(currentAudio){try{currentAudio.pause();currentAudio.currentTime=0}catch(_){} currentAudio=null}}
+  async function getCryUrl(id){
+    id=Number(id); if(!Number.isFinite(id)||id<1)return null;
+    if(cryUrlCache.has(id))return cryUrlCache.get(id);
+    const endpoint=`https://pokeapi.co/api/v2/pokemon/${id}`;
+    let data=null;
+    try{
+      if(typeof pfOfflineReadJson==='function') data=await pfOfflineReadJson(endpoint);
+    }catch(_){}
+    if(!data){
+      try{
+        const response=await fetch(endpoint);
+        if(!response.ok)throw new Error('PokéAPI no disponible');
+        data=await response.json();
+        try{if(typeof pfOfflinePut==='function')await pfOfflinePut(endpoint,new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}}))}catch(_){}
+      }catch(_){return null}
+    }
+    const url=data?.cries?.latest||data?.cries?.legacy||null;
+    cryUrlCache.set(id,url);
+    return url;
+  }
+  async function playCry(id){
+    if(muted)return;
+    const url=await getCryUrl(id);
+    if(muted||!url)return;
+    stopCry();
+    try{
+      const audio=new Audio(url); currentAudio=audio; audio.volume=0.48; audio.preload='auto';
+      audio.onended=()=>{if(currentAudio===audio)currentAudio=null};
+      audio.onerror=()=>{if(currentAudio===audio)currentAudio=null};
+      const result=audio.play(); if(result&&typeof result.catch==='function')result.catch(()=>{if(currentAudio===audio)currentAudio=null});
+    }catch(_){currentAudio=null}
+  }
+  function ensureButton(){
+    const host=document.querySelector('.rf-console-inner'); if(!host)return;
+    let b=getBtn();
+    if(!b){b=document.createElement('button');b.id='pf-cries-toggle';b.type='button';b.onclick=()=>{
+      muted=!muted; try{localStorage.setItem(PREF,muted?'1':'0')}catch(_){}
+      if(muted)stopCry(); updateButton();
+    };host.appendChild(b)}
+    updateButton();
+  }
+  const oldStart=window.startCombat;
+  if(typeof oldStart==='function')window.startCombat=function(wild){
+    oldStart(wild); ensureButton();
+    if(activeCombat){const ally=getActivePet(); if(ally)playCry(ally.id); setTimeout(()=>{if(activeCombat?.wild===wild)playCry(wild.id)},650)}
+  };
+  const oldPlayerMove=window.executePlayerMove;
+  if(typeof oldPlayerMove==='function')window.executePlayerMove=function(move){
+    if(activeCombat){const ally=getActivePet();if(ally)playCry(ally.id)}
+    return oldPlayerMove(move);
+  };
+  const oldEnemyTurn=window.triggerEnemyTurn;
+  if(typeof oldEnemyTurn==='function')window.triggerEnemyTurn=function(){
+    if(activeCombat?.wild)playCry(activeCombat.wild.id);
+    return oldEnemyTurn();
+  };
+  const oldSwitch=window.switchPokemonInCombat;
+  if(typeof oldSwitch==='function')window.switchPokemonInCombat=function(uid){
+    const before=state.activePetUid; const result=oldSwitch(uid);
+    if(activeCombat&&state.activePetUid!==before){const ally=getActivePet();if(ally)playCry(ally.id)}
+    return result;
+  };
+  const oldEnd=window.endCombat;
+  if(typeof oldEnd==='function')window.endCombat=function(){stopCry();return oldEnd()};
+  document.addEventListener('DOMContentLoaded',ensureButton);
+  const observer=new MutationObserver(ensureButton);
+  observer.observe(document.body,{childList:true,subtree:true});
+  ensureButton();
+  window.PFPlayPokemonCry=playCry;
 })();
 </script>
 
